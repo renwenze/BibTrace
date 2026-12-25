@@ -1,0 +1,28 @@
+# BibTrace Configuration Example (No Real Secrets!)
+# Copy to config.local.toml only for CLI overrides. Desktop app stores encrypted keys via OS DPAPI / Keychain.
+
+[general]
+language = "zh-CN" # "zh-CN" or "en-US"
+max_concurrency = 6
+request_timeout_secs = 15
+max_file_size_mb = 25
+max_entries = 5000
+
+[cache]
+success_ttl_hours = 168       # 7 days
+no_match_ttl_hours = 6        # 6 hours
+version_search_ttl_hours = 24 # 24 hours
+
+[providers]
+# Polite pool contact email for Crossref (optional, recommended, NOT an API key)
+crossref_mailto = ""
+default_enabled = ["crossref", "dblp", "datacite", "arxiv", "acl_local", "openalex", "semantic_scholar"]
+fallback_policy = "recommended" # "recommended" | "custom" | "local_only"
+
+[rate_limits]
+arxiv_min_interval_ms = 3100  # arXiv ToU requires >= 3s single-connection spacing
+crossref_rps = 5
+dblp_rps = 3
+openalex_rps = 5
+semantic_scholar_rps = 1
+ieee_rps = 2

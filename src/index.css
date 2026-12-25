@@ -1,0 +1,38 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html, body, #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #FAFAFA;
+    color: #111318;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  /* Swiss precision scrollbars */
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #F4F4F5;
+    border-left: 1px solid #E2E4E9;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #A1A1AA;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #111318;
+  }
+}
+
+.swiss-hairline {
+  border-color: #E2E4E9;
+}
+
+.swiss-frame {
+  border: 1px solid #111318;
+}

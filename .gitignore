@@ -1,0 +1,37 @@
+# Rust / Cargo
+/target/
+**/*.rs.bk
+
+# Node / Frontend
+/node_modules/
+/dist/
+/.vite/
+
+# Tauri build outputs
+/src-tauri/target/
+/src-tauri/gen/
+
+# Local runtime databases, caches, and test scratch outputs
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+*.sqlite3-journal
+!tests/fixtures/**/*.sqlite3
+!src-tauri/resources/*.sqlite3
+/local_data/
+/.env
+/.env.*
+/config.local.toml
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Local root-level packaged deliverables & demo media
+/*.dmg
+/*.exe
+/BibTrace_v*.pdf
+/BibTrace_v*.mp4

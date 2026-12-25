@@ -1,0 +1,29 @@
+[package]
+name = "bibtrace-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "BibTrace Tauri 2 Desktop Application (Windows NSIS & macOS DMG)"
+
+[lib]
+name = "bibtrace_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.0", features = [] }
+
+[dependencies]
+bibtrace-core = { path = "../crates/bibtrace-core" }
+tauri = { version = "2.2", features = [] }
+tauri-plugin-dialog = "2.2"
+tauri-plugin-shell = "2.2"
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com"] }

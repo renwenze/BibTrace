@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Swiss Minimalist Squircle Canvas -->
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="#FFFFFF"/>
+  <rect x="34" y="34" width="956" height="956" rx="214" fill="none" stroke="#E4E4E7" stroke-width="4"/>
+
+  <!-- Provenance Arc (R=272 centered at 512,588 passing through apex 512,316 with negative-space halo) -->
+  <path d="M 248 522 A 272 272 0 0 1 446 324" fill="none" stroke="#111318" stroke-width="34" stroke-linecap="round"/>
+  <path d="M 578 324 A 272 272 0 0 1 776 522" fill="none" stroke="#111318" stroke-width="34" stroke-linecap="round"/>
+
+  <!-- Bauhaus 'b' (left): stem x=222, bowl cx=324 cy=588 r=102 -->
+  <line x1="222" y1="392" x2="222" y2="588" stroke="#111318" stroke-width="68" stroke-linecap="butt"/>
+  <circle cx="324" cy="588" r="102" fill="none" stroke="#111318" stroke-width="68"/>
+
+  <!-- Bauhaus 'i' (center): stem x=512 -->
+  <line x1="512" y1="436" x2="512" y2="724" stroke="#111318" stroke-width="68" stroke-linecap="butt"/>
+
+  <!-- Bauhaus 'b' (right): stem x=598, bowl cx=700 cy=588 r=102 -->
+  <line x1="598" y1="392" x2="598" y2="588" stroke="#111318" stroke-width="68" stroke-linecap="butt"/>
+  <circle cx="700" cy="588" r="102" fill="none" stroke="#111318" stroke-width="68"/>
+
+  <!-- Vermilion Origin Dot (#E11D48) at Apex (512, 316) -->
+  <circle cx="512" cy="316" r="42" fill="#E11D48"/>
+</svg>
