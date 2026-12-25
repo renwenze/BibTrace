@@ -1,0 +1,929 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>BibTrace 参考文献核验报告</title>
+<style>
+  @page {
+    size: A4 portrait;
+    margin: 14mm 12mm 16mm 12mm;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Helvetica Neue", Arial, sans-serif;
+    font-size: 11px;
+    line-height: 1.5;
+    color: #111318;
+    background: #FFFFFF;
+  }
+  .container { max-width: 1020px; margin: 0 auto; }
+  .report-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    border-bottom: 2px solid #111318;
+    padding-bottom: 12px;
+    margin-bottom: 16px;
+  }
+  .brand-row { display: flex; align-items: center; gap: 10px; }
+  h1 { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
+  h2 {
+    font-size: 13px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-bottom: 1px solid #111318;
+    padding-bottom: 4px;
+    margin: 20px 0 10px 0;
+  }
+  .mono { font-family: "JetBrains Mono", SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .muted { color: #52525B; }
+  .wrap { word-break: break-word; overflow-wrap: anywhere; }
+  .url-full { word-break: break-all; color: #111318; text-decoration: underline; }
+  .partial-banner {
+    background: #FEF2F2;
+    border: 1.5px solid #E11D48;
+    color: #9F1239;
+    font-weight: 700;
+    padding: 8px 12px;
+    margin-bottom: 10px;
+  }
+  .scope-banner {
+    background: #F4F4F5;
+    border-left: 3px solid #111318;
+    padding: 6px 10px;
+    margin-bottom: 14px;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    border: 1px solid #111318;
+    margin-bottom: 14px;
+  }
+  .kpi-cell {
+    padding: 8px 10px;
+    border-right: 1px solid #E4E4E7;
+  }
+  .kpi-cell:last-child { border-right: none; }
+  .kpi-label { font-size: 10px; color: #52525B; }
+  .kpi-val { font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .bar-chart { border: 1px solid #E4E4E7; padding: 10px 12px; margin-bottom: 10px; }
+  .bar-row { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+  .bar-label { width: 210px; font-size: 10.5px; font-weight: 600; }
+  .bar-track { flex: 1; height: 10px; background: #F4F4F5; border: 1px solid #D4D4D8; }
+  .bar-fill { height: 100%; }
+  .bar-num { width: 95px; text-align: right; font-family: monospace; font-size: 10.5px; }
+  .tag-pill {
+    display: inline-block;
+    border: 1px solid #D4D4D8;
+    padding: 2px 7px;
+    margin: 2px 4px 2px 0;
+    font-size: 10px;
+  }
+  table.swiss-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 12px;
+    table-layout: fixed;
+  }
+  table.swiss-table thead { display: table-header-group; }
+  table.swiss-table th, table.swiss-table td {
+    border: 1px solid #D4D4D8;
+    padding: 5px 6px;
+    text-align: left;
+    vertical-align: top;
+    font-size: 10px;
+  }
+  table.swiss-table th { background: #F4F4F5; font-weight: 700; }
+  .entry-card {
+    border: 1px solid #111318;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+    background: #FFFFFF;
+  }
+  .short-entry { break-inside: avoid; page-break-inside: avoid; }
+  .entry-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    border-bottom: 1px solid #E4E4E7;
+    padding-bottom: 5px;
+    margin-bottom: 6px;
+  }
+  .entry-ord { font-weight: 800; margin-right: 6px; }
+  .entry-key { font-weight: 700; font-size: 12px; margin-right: 8px; }
+  .entry-lines { font-size: 10px; color: #52525B; }
+  .entry-title { font-size: 12.5px; font-weight: 700; margin-bottom: 2px; word-break: break-word; }
+  .entry-authors { font-size: 10.5px; color: #3F3F46; margin-bottom: 6px; word-break: break-word; }
+  .version-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    background: #FAFAFA;
+    border: 1px solid #E4E4E7;
+    padding: 4px 8px;
+    font-size: 10px;
+    margin-bottom: 8px;
+  }
+  .badge {
+    display: inline-block;
+    padding: 1px 6px;
+    font-size: 9.5px;
+    font-weight: 700;
+    border: 1px solid #111318;
+    background: #111318;
+    color: #FFFFFF;
+  }
+  .badge-ERROR, .badge-REVIEW, .badge-PARSE_ERROR { background: #E11D48; border-color: #E11D48; }
+  .badge-PASS { background: #FFFFFF; color: #111318; }
+  .badge-outline {
+    display: inline-block;
+    padding: 1px 6px;
+    font-size: 9.5px;
+    border: 1px solid #A1A1AA;
+    color: #27272A;
+  }
+  .status-Incorrect, .status-MissingCore, .status-Disputed { color: #BE123C; font-weight: 700; }
+  .conflict-card {
+    border-left: 3px solid #E11D48;
+    background: #FFF1F2;
+    padding: 6px 8px;
+    margin-bottom: 8px;
+    font-size: 10px;
+  }
+  .conflict-hdr { font-weight: 600; margin-bottom: 2px; }
+  .conflict-alts { margin: 4px 0 0 16px; padding: 0; }
+  .ev-box { font-size: 9.5px; border-top: 1px dashed #D4D4D8; padding-top: 5px; }
+  .ev-item { margin: 2px 0; }
+  .filter-bar {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 14px;
+    padding: 8px;
+    background: #F4F4F5;
+    border: 1px solid #D4D4D8;
+  }
+  .filter-bar input, .filter-bar select, .filter-bar button {
+    font-size: 11px;
+    padding: 5px 8px;
+    border: 1px solid #111318;
+    background: #FFFFFF;
+  }
+  .filter-bar input { flex: 1; }
+  @media print {
+    body { padding: 0; }
+    .no-print { display: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  
+  <header class="report-header">
+    <div class="brand-row">
+      <svg width="28" height="22" viewBox="160 250 704 500">
+        <path d="M 248 522 A 272 272 0 0 1 446 324" fill="none" stroke="#111318" stroke-width="38" stroke-linecap="round"/>
+        <path d="M 578 324 A 272 272 0 0 1 776 522" fill="none" stroke="#111318" stroke-width="38" stroke-linecap="round"/>
+        <line x1="222" y1="392" x2="222" y2="588" stroke="#111318" stroke-width="68"/>
+        <circle cx="324" cy="588" r="102" fill="none" stroke="#111318" stroke-width="68"/>
+        <line x1="512" y1="436" x2="512" y2="724" stroke="#111318" stroke-width="68"/>
+        <line x1="598" y1="392" x2="598" y2="588" stroke="#111318" stroke-width="68"/>
+        <circle cx="700" cy="588" r="102" fill="none" stroke="#111318" stroke-width="68"/>
+        <circle cx="512" cy="316" r="46" fill="#E11D48"/>
+      </svg>
+      <div>
+        <h1>BibTrace 参考文献核验报告</h1>
+        <div class="muted mono">File: sample_references.bib · SHA256: 159d9991892e · Revision: r1</div>
+      </div>
+    </div>
+    <div class="mono" style="text-align:right;font-size:10px;">
+      <div>Exported: 2026-12-23T11:47:27.791251+00:00</div>
+      <div>App v0.1.0 · Rules v2.0.0 · Status: <strong>COMPLETED</strong></div>
+    </div>
+  </header>
+
+  <div class="scope-banner">全量导出 / Full Export · 统计分母: <strong>5</strong> 条（扫描顶层块 6，指令 1，论文 5，其他 0，解析失败 0）</div>
+  <div class="no-print filter-bar">
+            <input id="qInput" type="search" placeholder="筛选 BibKey / 标题 / 作者 (Filter entries)..." oninput="filterEntries()" />
+            <select id="stSelect" onchange="filterEntries()">
+              <option value="">全部主状态 / All Primary Statuses</option>
+              <option value="REVIEW">REVIEW (待消歧)</option>
+              <option value="ERROR">ERROR (字段错误)</option>
+              <option value="INCOMPLETE">INCOMPLETE (信息不全)</option>
+              <option value="UPDATE_AVAILABLE">UPDATE_AVAILABLE (建议更新)</option>
+              <option value="UNVERIFIED">UNVERIFIED (未核实)</option>
+              <option value="PARSE_ERROR">PARSE_ERROR (解析失败)</option>
+              <option value="PASS">PASS (通过)</option>
+            </select>
+            <button onclick="window.print()">打印 / Print</button>
+           </div>
+
+  <h2>1. 汇总统计 / Summary Statistics</h2>
+  <div class="kpi-grid">
+    <div class="kpi-cell"><div class="kpi-label">文献总数 / Total</div><div class="kpi-val">5</div></div>
+    <div class="kpi-cell"><div class="kpi-label">确认存在 / Confirmed</div><div class="kpi-val">5</div></div>
+    <div class="kpi-cell"><div class="kpi-label">未核实 / Unverified</div><div class="kpi-val">0</div></div>
+    <div class="kpi-cell"><div class="kpi-label">错误或核心缺失 / Errors</div><div class="kpi-val">3</div></div>
+    <div class="kpi-cell"><div class="kpi-label">待人工复核 / Pending</div><div class="kpi-val">3</div></div>
+    <div class="kpi-cell"><div class="kpi-label">同版重复(组/条/可减)</div><div class="kpi-val">1/2/1</div></div>
+  </div>
+
+  <div class="bar-chart">
+    <div style="font-weight:700;margin-bottom:6px;">互斥主状态分布 / Mutually Exclusive Primary Statuses (N = 5)</div>
+    <div class="bar-row">
+                <div class="bar-label">通过 / PASS</div>
+                <div class="bar-track"><div class="bar-fill" style="width:20.0%;background:#111318;"></div></div>
+                <div class="bar-num">1 (20.0%)</div>
+               </div><div class="bar-row">
+                <div class="bar-label">建议更新 / UPDATE_AVAILABLE</div>
+                <div class="bar-track"><div class="bar-fill" style="width:0.0%;background:#1D4ED8;"></div></div>
+                <div class="bar-num">0 (0.0%)</div>
+               </div><div class="bar-row">
+                <div class="bar-label">信息不全 / INCOMPLETE</div>
+                <div class="bar-track"><div class="bar-fill" style="width:20.0%;background:#D97706;"></div></div>
+                <div class="bar-num">1 (20.0%)</div>
+               </div><div class="bar-row">
+                <div class="bar-label">未核实 / UNVERIFIED</div>
+                <div class="bar-track"><div class="bar-fill" style="width:0.0%;background:#52525B;"></div></div>
+                <div class="bar-num">0 (0.0%)</div>
+               </div><div class="bar-row">
+                <div class="bar-label">字段错误 / ERROR</div>
+                <div class="bar-track"><div class="bar-fill" style="width:40.0%;background:#E11D48;"></div></div>
+                <div class="bar-num">2 (40.0%)</div>
+               </div><div class="bar-row">
+                <div class="bar-label">待消歧复核 / REVIEW</div>
+                <div class="bar-track"><div class="bar-fill" style="width:20.0%;background:#BE123C;"></div></div>
+                <div class="bar-num">1 (20.0%)</div>
+               </div><div class="bar-row">
+                <div class="bar-label">解析失败 / PARSE_ERROR</div>
+                <div class="bar-track"><div class="bar-fill" style="width:0.0%;background:#991B1B;"></div></div>
+                <div class="bar-num">0 (0.0%)</div>
+               </div>
+  </div>
+  <div style="margin-bottom:12px;"><strong>可叠加问题标签 / Overlay Issue Tags:</strong> <span class="tag-pill"><strong>COVERAGE_LIMITED</strong>: 1</span><span class="tag-pill"><strong>FIELD_ERROR</strong>: 3</span><span class="tag-pill"><strong>MISSING_OPTIONAL</strong>: 4</span><span class="tag-pill"><strong>NEEDS_REVIEW</strong>: 3</span><span class="tag-pill"><strong>OPEN_CONFLICT</strong>: 1</span><span class="tag-pill"><strong>PARTIAL_FIELD</strong>: 1</span></div>
+
+  <h2>2. 检索来源与覆盖 / Providers & Coverage</h2>
+  <table class="swiss-table">
+    <thead>
+      <tr>
+        <th style="width:16%">来源 / Provider</th>
+        <th style="width:24%">状态与降级原因 / State</th>
+        <th style="width:10%" class="num">请求数</th>
+        <th style="width:10%" class="num">命中</th>
+        <th style="width:10%" class="num">无记录</th>
+        <th style="width:10%" class="num">异常</th>
+        <th style="width:10%" class="num">缓存</th>
+        <th style="width:10%" class="num">涉及条目</th>
+      </tr>
+    </thead>
+    <tbody><tr>
+                <td class="mono">acl_local</td>
+                <td>已启用并查询</td>
+                <td class="num">11</td>
+                <td class="num">11</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">5</td>
+               </tr><tr>
+                <td class="mono">arxiv</td>
+                <td>LOCAL_ONLY_MODE</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+               </tr><tr>
+                <td class="mono">crossref</td>
+                <td>LOCAL_ONLY_MODE</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+               </tr><tr>
+                <td class="mono">datacite</td>
+                <td>LOCAL_ONLY_MODE</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+               </tr><tr>
+                <td class="mono">dblp</td>
+                <td>LOCAL_ONLY_MODE</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+               </tr><tr>
+                <td class="mono">ieee</td>
+                <td>SKIPPED_BY_USER</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+               </tr><tr>
+                <td class="mono">openalex</td>
+                <td>LOCAL_ONLY_MODE</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+               </tr><tr>
+                <td class="mono">semantic_scholar</td>
+                <td>LOCAL_ONLY_MODE</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+               </tr></tbody>
+  </table>
+
+  <h2>3. 待人工复核与重复文献 / Pending Reviews & Duplicates</h2>
+  <table class="swiss-table">
+    <thead>
+      <tr>
+        <th style="width:22%">条目 / Entry</th>
+        <th style="width:16%">主状态 / Status</th>
+        <th style="width:16%">复核状态 / Review</th>
+        <th style="width:46%">触发原因 / Trigger Reasons</th>
+      </tr>
+    </thead>
+    <tbody><tr>
+                    <td class="mono"><a href="#entry-1">#1 devlin2018bert</a></td>
+                    <td>Error</td>
+                    <td>Pending</td>
+                    <td>SKIPPED_BY_USER: arXiv provider disabled</td>
+                   </tr><tr>
+                    <td class="mono"><a href="#entry-2">#2 zang2020multiwoz_wrong_doi</a></td>
+                    <td>Review</td>
+                    <td>Pending</td>
+                    <td>IDENTIFIER_MISMATCH_TITLE_CONFIRMED</td>
+                   </tr><tr>
+                    <td class="mono"><a href="#entry-5">#5 zhang2023findings_mislabeled_main</a></td>
+                    <td>Error</td>
+                    <td>Pending</td>
+                    <td></td>
+                   </tr></tbody>
+  </table>
+
+  <table class="swiss-table">
+    <thead>
+      <tr>
+        <th style="width:18%">重复类型 / Kind</th>
+        <th style="width:32%">判定依据 / Basis</th>
+        <th style="width:24%">成员 / Members</th>
+        <th style="width:14%">建议保留 / Keep</th>
+        <th style="width:12%">复核状态</th>
+      </tr>
+    </thead>
+    <tbody><tr>
+                <td class="mono">DuplicateVersion</td>
+                <td>已确认指向同一出版版本 `acl:2020.acl-main.703`（涉及 2 条，可减少 1 条）</td>
+                <td class="mono">#3 `lewis2020bart_primary`, #4 `lewis2020bart_truncated_dup`</td>
+                <td class="mono">run_6688c2737cab:3</td>
+                <td>Pending</td>
+               </tr></tbody>
+  </table>
+
+  <h2>4. 已解决冲突清单 / Resolved Conflicts</h2>
+  <table class="swiss-table">
+    <thead>
+      <tr>
+        <th style="width:18%">条目 / Entry</th>
+        <th style="width:18%">冲突类型 / Type</th>
+        <th style="width:12%">字段 / Field</th>
+        <th style="width:14%">状态 / State</th>
+        <th style="width:16%">采信值 / Selected</th>
+        <th style="width:22%">裁决依据 / Rationale</th>
+      </tr>
+    </thead>
+    <tbody><tr><td colspan="6" class="muted">无已解决冲突记录 / No resolved conflicts</td></tr></tbody>
+  </table>
+
+  <h2>5. 逐条核验明细与证据 / Entry-by-Entry Verification & Provenance</h2>
+  <div id="entriesContainer">
+    <article class="entry-card short-entry" id="entry-1" data-status="Error" data-bibkey="devlin2018bert">
+                <div class="entry-head">
+                  <div>
+                    <span class="entry-ord">#1</span>
+                    <span class="entry-key mono">devlin2018bert</span>
+                    <span class="entry-lines mono">L4–L11 · @misc</span>
+                    
+                  </div>
+                  <div class="entry-badges">
+                    <span class="badge badge-Error">Error</span>
+                    <span class="badge-outline">存在性: Confirmed</span>
+                    <span class="badge-outline">覆盖: Partial</span>
+                    <span class="badge-outline">复核: Pending</span>
+                  </div>
+                </div>
+                <div class="entry-title">BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding</div>
+                <div class="entry-authors">Devlin, Jacob and Chang, Ming-Wei and Lee, Kenton and Toutanova, Kristina</div>
+                <div class="version-strip mono">
+                  <span>所引/Cited: <strong>acl:N19-1423</strong></span>
+                  <span>正式/Formal: <strong>acl:N19-1423</strong></span>
+                  <span>最新/Latest: <strong>acl:N19-1423</strong></span>
+                  <span>推荐/Preferred: <strong>acl:N19-1423</strong></span>
+                  <span>人工选择/Human: <strong>— (未选)</strong></span>
+                </div>
+                <table class="swiss-table field-table">
+                  <thead>
+                    <tr>
+                      <th style="width:11%">字段 / Field</th>
+                      <th style="width:21%">输入值 / Input</th>
+                      <th style="width:21%">所引核验值 / Cited Ref</th>
+                      <th style="width:18%">推荐版值 / Preferred</th>
+                      <th style="width:11%">结论 / Status</th>
+                      <th style="width:18%">理由与证据 / Evidence</th>
+                    </tr>
+                  </thead>
+                  <tbody><tr>
+                    <td class="mono">title</td>
+                    <td class="wrap">{BERT}: Pre-training of Deep Bidirectional Transformers for Language Understanding</td>
+                    <td class="wrap">BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding</td>
+                    <td class="wrap">BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">标题完全匹配。 <span class="mono muted">[ev:run_6688c2737cab:1:acl:N19-1423]</span></td>
+                   </tr><tr>
+                    <td class="mono">author</td>
+                    <td class="wrap">Devlin, Jacob and Chang, Ming-Wei and Lee, Kenton and Toutanova, Kristina</td>
+                    <td class="wrap">Devlin, Jacob and Chang, Ming-Wei and Lee, Kenton and Toutanova, Kristina</td>
+                    <td class="wrap">Devlin, Jacob and Chang, Ming-Wei and Lee, Kenton and Toutanova, Kristina</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">完整有序作者序列完全一致。 <span class="mono muted">[ev:run_6688c2737cab:1:acl:N19-1423]</span></td>
+                   </tr><tr>
+                    <td class="mono">year</td>
+                    <td class="wrap">2018</td>
+                    <td class="wrap">2019</td>
+                    <td class="wrap">2019</td>
+                    <td class="mono status-Incorrect">Incorrect</td>
+                    <td class="wrap">年份 `2018` 与所引版本核实年份 `2019` 不符。 <span class="mono muted">[ev:run_6688c2737cab:1:acl:N19-1423]</span></td>
+                   </tr><tr>
+                    <td class="mono">eprint</td>
+                    <td class="wrap">1810.04805</td>
+                    <td class="wrap">—</td>
+                    <td class="wrap">—</td>
+                    <td class="mono status-Unknown">Unknown</td>
+                    <td class="wrap">已核验来源未提供该字段值，无法据此判错。 <span class="mono muted">[ev:run_6688c2737cab:1:acl:N19-1423]</span></td>
+                   </tr><tr>
+                    <td class="mono">url</td>
+                    <td class="wrap">https://arxiv.org/abs/1810.04805</td>
+                    <td class="wrap">https://aclanthology.org/N19-1423/</td>
+                    <td class="wrap">https://aclanthology.org/N19-1423/</td>
+                    <td class="mono status-Equivalent">Equivalent</td>
+                    <td class="wrap">已引正式版并附对应预印本链接作为辅助访问入口，核验兼容。 <span class="mono muted">[ev:run_6688c2737cab:1:acl:N19-1423]</span></td>
+                   </tr></tbody>
+                </table>
+                
+                <div class="ev-box"><div class="ev-item">
+                        <span class="mono">[ev:run_6688c2737cab:1:acl:N19-1423] acl (Direct · IdDerived)</span> · 2026-12-23T11:47:27.760445+00:00 · <a href="https://aclanthology.org/N19-1423/" target="_blank" rel="noopener noreferrer" class="url-full">https://aclanthology.org/N19-1423/</a>
+                       </div></div>
+               </article><article class="entry-card" id="entry-2" data-status="Review" data-bibkey="zang2020multiwoz_wrong_doi">
+                <div class="entry-head">
+                  <div>
+                    <span class="entry-ord">#2</span>
+                    <span class="entry-key mono">zang2020multiwoz_wrong_doi</span>
+                    <span class="entry-lines mono">L13–L20 · @inproceedings</span>
+                    
+                  </div>
+                  <div class="entry-badges">
+                    <span class="badge badge-Review">Review</span>
+                    <span class="badge-outline">存在性: Confirmed</span>
+                    <span class="badge-outline">覆盖: Complete</span>
+                    <span class="badge-outline">复核: Pending</span>
+                  </div>
+                </div>
+                <div class="entry-title">MultiWOZ 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines</div>
+                <div class="entry-authors">Zang, Xiaoxue and Rastogi, Abhinav and Srinivas, Sunkara and Gupta, Raghav and Zhang, Jianguo and Chen, Jindong</div>
+                <div class="version-strip mono">
+                  <span>所引/Cited: <strong>acl:2020.nlp4convai-1.13</strong></span>
+                  <span>正式/Formal: <strong>acl:2020.nlp4convai-1.13</strong></span>
+                  <span>最新/Latest: <strong>acl:2020.nlp4convai-1.13</strong></span>
+                  <span>推荐/Preferred: <strong>acl:2020.nlp4convai-1.13</strong></span>
+                  <span>人工选择/Human: <strong>— (未选)</strong></span>
+                </div>
+                <table class="swiss-table field-table">
+                  <thead>
+                    <tr>
+                      <th style="width:11%">字段 / Field</th>
+                      <th style="width:21%">输入值 / Input</th>
+                      <th style="width:21%">所引核验值 / Cited Ref</th>
+                      <th style="width:18%">推荐版值 / Preferred</th>
+                      <th style="width:11%">结论 / Status</th>
+                      <th style="width:18%">理由与证据 / Evidence</th>
+                    </tr>
+                  </thead>
+                  <tbody><tr>
+                    <td class="mono">title</td>
+                    <td class="wrap">{MultiWOZ} 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines</td>
+                    <td class="wrap">MultiWOZ 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines</td>
+                    <td class="wrap">MultiWOZ 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">标题完全匹配。 <span class="mono muted">[ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13]</span></td>
+                   </tr><tr>
+                    <td class="mono">author</td>
+                    <td class="wrap">Zang, Xiaoxue and Rastogi, Abhinav and Srinivas, Sunkara and Gupta, Raghav and Zhang, Jianguo and Chen, Jindong</td>
+                    <td class="wrap">Zang, Xiaoxue and Rastogi, Abhinav and Srinivas, Sunkara and Gupta, Raghav and Zhang, Jianguo and Chen, Jindong</td>
+                    <td class="wrap">Zang, Xiaoxue and Rastogi, Abhinav and Srinivas, Sunkara and Gupta, Raghav and Zhang, Jianguo and Chen, Jindong</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">完整有序作者序列完全一致。 <span class="mono muted">[ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13]</span></td>
+                   </tr><tr>
+                    <td class="mono">year</td>
+                    <td class="wrap">2020</td>
+                    <td class="wrap">2020</td>
+                    <td class="wrap">2020</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">出版/提交年份与所引版本证据一致。 <span class="mono muted">[ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13]</span></td>
+                   </tr><tr>
+                    <td class="mono">booktitle</td>
+                    <td class="wrap">Proceedings of the 2nd Workshop on Natural Language Processing for Conversational AI</td>
+                    <td class="wrap">Proceedings of the 2nd Workshop on Natural Language Processing for Conversational AI</td>
+                    <td class="wrap">Proceedings of the 2nd Workshop on Natural Language Processing for Conversational AI</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">出版容器名称完全一致。 <span class="mono muted">[ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13]</span></td>
+                   </tr><tr>
+                    <td class="mono">doi</td>
+                    <td class="wrap">10.18653/v1/D18-1547</td>
+                    <td class="wrap">10.18653/v1/2020.nlp4convai-1.13</td>
+                    <td class="wrap">10.18653/v1/2020.nlp4convai-1.13</td>
+                    <td class="mono status-Incorrect">Incorrect</td>
+                    <td class="wrap">输入 DOI 与所引文献真实 DOI `10.18653/v1/2020.nlp4convai-1.13` 不符。 <span class="mono muted">[ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13]</span></td>
+                   </tr><tr>
+                    <td class="mono">pages</td>
+                    <td class="wrap">109--117</td>
+                    <td class="wrap">109-117</td>
+                    <td class="wrap">109-117</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">页码/文章号与出版记录一致。 <span class="mono muted">[ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13]</span></td>
+                   </tr><tr>
+                    <td class="mono">publisher</td>
+                    <td class="wrap">—</td>
+                    <td class="wrap">Association for Computational Linguistics</td>
+                    <td class="wrap">Association for Computational Linguistics</td>
+                    <td class="mono status-MissingOptional">MissingOptional</td>
+                    <td class="wrap">已核实版本存在可选字段 `publisher`，建议补充。 <span class="mono muted">[ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13]</span></td>
+                   </tr><tr>
+                    <td class="mono">url</td>
+                    <td class="wrap">—</td>
+                    <td class="wrap">https://aclanthology.org/2020.nlp4convai-1.13/</td>
+                    <td class="wrap">https://aclanthology.org/2020.nlp4convai-1.13/</td>
+                    <td class="mono status-MissingOptional">MissingOptional</td>
+                    <td class="wrap">已核实版本存在可选字段 `url`，建议补充。 <span class="mono muted">[ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13]</span></td>
+                   </tr></tbody>
+                </table>
+                <div class="conflict-card">
+                    <div class="conflict-hdr">
+                      <span class="mono">IDENTIFIER_MISMATCH</span> · 字段/Field: <code>doi</code> · 状态/State: <strong>Open</strong> · 选定值/Selected: <code>NULL (未决留空)</code> · 规则/Rule: <code>ID_MISMATCH_01</code>
+                    </div>
+                    <div class="conflict-reason">题名与作者强匹配《MultiWOZ 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines》，但输入的标识符 `10.18653/v1/d18-1547` 实际指向另一篇文献《MultiWOZ - A Large-Scale Multi-Domain Wizard-of-Oz Dataset for Task-Oriented Dialogue Modelling》。已保留双方证据链接。</div>
+                    <ul class="conflict-alts"><li><strong>10.18653/v1/d18-1547 (MultiWOZ - A Large-Scale Multi-Domain Wizard-of-Oz Dataset for Task-Oriented Dialogue Modelling)</strong> [version: <code>acl:D18-1547</code>, evidence: <code>ev:run_6688c2737cab:2:acl:D18-1547</code>] 输入 DOI 实际指向的另一篇论文 / Target of input DOI</li><li><strong>10.18653/v1/2020.nlp4convai-1.13 (MultiWOZ 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines)</strong> [version: <code>acl:2020.nlp4convai-1.13</code>, evidence: <code>ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13</code>] 题名与作者匹配的真实文献 / Matched work by title &amp; authors</li></ul>
+                   </div>
+                <div class="ev-box"><div class="ev-item">
+                        <span class="mono">[ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13] acl (Direct · IdDerived)</span> · 2026-12-23T11:47:27.760775+00:00 · <a href="https://aclanthology.org/2020.nlp4convai-1.13/" target="_blank" rel="noopener noreferrer" class="url-full">https://aclanthology.org/2020.nlp4convai-1.13/</a>
+                       </div><div class="ev-item">
+                        <span class="mono">[ev:run_6688c2737cab:2:acl:D18-1547] acl (Direct · IdDerived)</span> · 2026-12-23T11:47:27.759484+00:00 · <a href="https://aclanthology.org/D18-1547/" target="_blank" rel="noopener noreferrer" class="url-full">https://aclanthology.org/D18-1547/</a>
+                       </div></div>
+               </article><article class="entry-card short-entry" id="entry-3" data-status="Pass" data-bibkey="lewis2020bart_primary">
+                <div class="entry-head">
+                  <div>
+                    <span class="entry-ord">#3</span>
+                    <span class="entry-key mono">lewis2020bart_primary</span>
+                    <span class="entry-lines mono">L22–L29 · @inproceedings</span>
+                    
+                  </div>
+                  <div class="entry-badges">
+                    <span class="badge badge-Pass">Pass</span>
+                    <span class="badge-outline">存在性: Confirmed</span>
+                    <span class="badge-outline">覆盖: Complete</span>
+                    <span class="badge-outline">复核: NotRequired</span>
+                  </div>
+                </div>
+                <div class="entry-title">BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension</div>
+                <div class="entry-authors">Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke</div>
+                <div class="version-strip mono">
+                  <span>所引/Cited: <strong>acl:2020.acl-main.703</strong></span>
+                  <span>正式/Formal: <strong>acl:2020.acl-main.703</strong></span>
+                  <span>最新/Latest: <strong>acl:2020.acl-main.703</strong></span>
+                  <span>推荐/Preferred: <strong>acl:2020.acl-main.703</strong></span>
+                  <span>人工选择/Human: <strong>— (未选)</strong></span>
+                </div>
+                <table class="swiss-table field-table">
+                  <thead>
+                    <tr>
+                      <th style="width:11%">字段 / Field</th>
+                      <th style="width:21%">输入值 / Input</th>
+                      <th style="width:21%">所引核验值 / Cited Ref</th>
+                      <th style="width:18%">推荐版值 / Preferred</th>
+                      <th style="width:11%">结论 / Status</th>
+                      <th style="width:18%">理由与证据 / Evidence</th>
+                    </tr>
+                  </thead>
+                  <tbody><tr>
+                    <td class="mono">title</td>
+                    <td class="wrap">{BART}: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension</td>
+                    <td class="wrap">BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension</td>
+                    <td class="wrap">BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">标题完全匹配。 <span class="mono muted">[ev:run_6688c2737cab:3:acl:2020.acl-main.703]</span></td>
+                   </tr><tr>
+                    <td class="mono">author</td>
+                    <td class="wrap">Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke</td>
+                    <td class="wrap">Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke</td>
+                    <td class="wrap">Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">完整有序作者序列完全一致。 <span class="mono muted">[ev:run_6688c2737cab:3:acl:2020.acl-main.703]</span></td>
+                   </tr><tr>
+                    <td class="mono">year</td>
+                    <td class="wrap">2020</td>
+                    <td class="wrap">2020</td>
+                    <td class="wrap">2020</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">出版/提交年份与所引版本证据一致。 <span class="mono muted">[ev:run_6688c2737cab:3:acl:2020.acl-main.703]</span></td>
+                   </tr><tr>
+                    <td class="mono">booktitle</td>
+                    <td class="wrap">Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics</td>
+                    <td class="wrap">Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics</td>
+                    <td class="wrap">Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">出版容器名称完全一致。 <span class="mono muted">[ev:run_6688c2737cab:3:acl:2020.acl-main.703]</span></td>
+                   </tr><tr>
+                    <td class="mono">doi</td>
+                    <td class="wrap">10.18653/v1/2020.acl-main.703</td>
+                    <td class="wrap">10.18653/v1/2020.acl-main.703</td>
+                    <td class="wrap">10.18653/v1/2020.acl-main.703</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">DOI 与官方登记一致。 <span class="mono muted">[ev:run_6688c2737cab:3:acl:2020.acl-main.703]</span></td>
+                   </tr><tr>
+                    <td class="mono">pages</td>
+                    <td class="wrap">7871--7880</td>
+                    <td class="wrap">7871-7880</td>
+                    <td class="wrap">7871-7880</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">页码/文章号与出版记录一致。 <span class="mono muted">[ev:run_6688c2737cab:3:acl:2020.acl-main.703]</span></td>
+                   </tr><tr>
+                    <td class="mono">publisher</td>
+                    <td class="wrap">—</td>
+                    <td class="wrap">Association for Computational Linguistics</td>
+                    <td class="wrap">Association for Computational Linguistics</td>
+                    <td class="mono status-MissingOptional">MissingOptional</td>
+                    <td class="wrap">已核实版本存在可选字段 `publisher`，建议补充。 <span class="mono muted">[ev:run_6688c2737cab:3:acl:2020.acl-main.703]</span></td>
+                   </tr><tr>
+                    <td class="mono">url</td>
+                    <td class="wrap">—</td>
+                    <td class="wrap">https://aclanthology.org/2020.acl-main.703/</td>
+                    <td class="wrap">https://aclanthology.org/2020.acl-main.703/</td>
+                    <td class="mono status-MissingOptional">MissingOptional</td>
+                    <td class="wrap">已核实版本存在可选字段 `url`，建议补充。 <span class="mono muted">[ev:run_6688c2737cab:3:acl:2020.acl-main.703]</span></td>
+                   </tr></tbody>
+                </table>
+                
+                <div class="ev-box"><div class="ev-item">
+                        <span class="mono">[ev:run_6688c2737cab:3:acl:2020.acl-main.703] acl (Direct · IdDerived)</span> · 2026-12-23T11:47:27.759630+00:00 · <a href="https://aclanthology.org/2020.acl-main.703/" target="_blank" rel="noopener noreferrer" class="url-full">https://aclanthology.org/2020.acl-main.703/</a>
+                       </div></div>
+               </article><article class="entry-card short-entry" id="entry-4" data-status="Incomplete" data-bibkey="lewis2020bart_truncated_dup">
+                <div class="entry-head">
+                  <div>
+                    <span class="entry-ord">#4</span>
+                    <span class="entry-key mono">lewis2020bart_truncated_dup</span>
+                    <span class="entry-lines mono">L31–L37 · @inproceedings</span>
+                    
+                  </div>
+                  <div class="entry-badges">
+                    <span class="badge badge-Incomplete">Incomplete</span>
+                    <span class="badge-outline">存在性: Confirmed</span>
+                    <span class="badge-outline">覆盖: Complete</span>
+                    <span class="badge-outline">复核: NotRequired</span>
+                  </div>
+                </div>
+                <div class="entry-title">BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension</div>
+                <div class="entry-authors">Lewis, Mike and others</div>
+                <div class="version-strip mono">
+                  <span>所引/Cited: <strong>acl:2020.acl-main.703</strong></span>
+                  <span>正式/Formal: <strong>acl:2020.acl-main.703</strong></span>
+                  <span>最新/Latest: <strong>acl:2020.acl-main.703</strong></span>
+                  <span>推荐/Preferred: <strong>acl:2020.acl-main.703</strong></span>
+                  <span>人工选择/Human: <strong>— (未选)</strong></span>
+                </div>
+                <table class="swiss-table field-table">
+                  <thead>
+                    <tr>
+                      <th style="width:11%">字段 / Field</th>
+                      <th style="width:21%">输入值 / Input</th>
+                      <th style="width:21%">所引核验值 / Cited Ref</th>
+                      <th style="width:18%">推荐版值 / Preferred</th>
+                      <th style="width:11%">结论 / Status</th>
+                      <th style="width:18%">理由与证据 / Evidence</th>
+                    </tr>
+                  </thead>
+                  <tbody><tr>
+                    <td class="mono">title</td>
+                    <td class="wrap">BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension</td>
+                    <td class="wrap">BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension</td>
+                    <td class="wrap">BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">标题完全匹配。 <span class="mono muted">[ev:run_6688c2737cab:4:acl:2020.acl-main.703]</span></td>
+                   </tr><tr>
+                    <td class="mono">author</td>
+                    <td class="wrap">Lewis, Mike and others</td>
+                    <td class="wrap">Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke</td>
+                    <td class="wrap">Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke</td>
+                    <td class="mono status-Partial">Partial</td>
+                    <td class="wrap">作者列表使用 `and others` 截断（仅列出 1/8 位作者），建议补全完整作者序列。 <span class="mono muted">[ev:run_6688c2737cab:4:acl:2020.acl-main.703]</span></td>
+                   </tr><tr>
+                    <td class="mono">year</td>
+                    <td class="wrap">2020</td>
+                    <td class="wrap">2020</td>
+                    <td class="wrap">2020</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">出版/提交年份与所引版本证据一致。 <span class="mono muted">[ev:run_6688c2737cab:4:acl:2020.acl-main.703]</span></td>
+                   </tr><tr>
+                    <td class="mono">booktitle</td>
+                    <td class="wrap">ACL</td>
+                    <td class="wrap">Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics</td>
+                    <td class="wrap">Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics</td>
+                    <td class="mono status-Equivalent">Equivalent</td>
+                    <td class="wrap">出版容器简称/全称及 Track 一致。 <span class="mono muted">[ev:run_6688c2737cab:4:acl:2020.acl-main.703]</span></td>
+                   </tr><tr>
+                    <td class="mono">doi</td>
+                    <td class="wrap">10.18653/v1/2020.acl-main.703</td>
+                    <td class="wrap">10.18653/v1/2020.acl-main.703</td>
+                    <td class="wrap">10.18653/v1/2020.acl-main.703</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">DOI 与官方登记一致。 <span class="mono muted">[ev:run_6688c2737cab:4:acl:2020.acl-main.703]</span></td>
+                   </tr><tr>
+                    <td class="mono">pages</td>
+                    <td class="wrap">—</td>
+                    <td class="wrap">7871-7880</td>
+                    <td class="wrap">7871-7880</td>
+                    <td class="mono status-MissingOptional">MissingOptional</td>
+                    <td class="wrap">已核实版本存在可选字段 `pages`，建议补充。 <span class="mono muted">[ev:run_6688c2737cab:4:acl:2020.acl-main.703]</span></td>
+                   </tr><tr>
+                    <td class="mono">publisher</td>
+                    <td class="wrap">—</td>
+                    <td class="wrap">Association for Computational Linguistics</td>
+                    <td class="wrap">Association for Computational Linguistics</td>
+                    <td class="mono status-MissingOptional">MissingOptional</td>
+                    <td class="wrap">已核实版本存在可选字段 `publisher`，建议补充。 <span class="mono muted">[ev:run_6688c2737cab:4:acl:2020.acl-main.703]</span></td>
+                   </tr><tr>
+                    <td class="mono">url</td>
+                    <td class="wrap">—</td>
+                    <td class="wrap">https://aclanthology.org/2020.acl-main.703/</td>
+                    <td class="wrap">https://aclanthology.org/2020.acl-main.703/</td>
+                    <td class="mono status-MissingOptional">MissingOptional</td>
+                    <td class="wrap">已核实版本存在可选字段 `url`，建议补充。 <span class="mono muted">[ev:run_6688c2737cab:4:acl:2020.acl-main.703]</span></td>
+                   </tr></tbody>
+                </table>
+                
+                <div class="ev-box"><div class="ev-item">
+                        <span class="mono">[ev:run_6688c2737cab:4:acl:2020.acl-main.703] acl (Direct · IdDerived)</span> · 2026-12-23T11:47:27.759536+00:00 · <a href="https://aclanthology.org/2020.acl-main.703/" target="_blank" rel="noopener noreferrer" class="url-full">https://aclanthology.org/2020.acl-main.703/</a>
+                       </div></div>
+               </article><article class="entry-card short-entry" id="entry-5" data-status="Error" data-bibkey="zhang2023findings_mislabeled_main">
+                <div class="entry-head">
+                  <div>
+                    <span class="entry-ord">#5</span>
+                    <span class="entry-key mono">zhang2023findings_mislabeled_main</span>
+                    <span class="entry-lines mono">L39–L45 · @inproceedings</span>
+                    
+                  </div>
+                  <div class="entry-badges">
+                    <span class="badge badge-Error">Error</span>
+                    <span class="badge-outline">存在性: Confirmed</span>
+                    <span class="badge-outline">覆盖: Complete</span>
+                    <span class="badge-outline">复核: Pending</span>
+                  </div>
+                </div>
+                <div class="entry-title">Extractive Summarization via ChatGPT for Faithful Summary Generation</div>
+                <div class="entry-authors">Zhang, Haopeng and Liu, Xiao and Zhang, Jiawei</div>
+                <div class="version-strip mono">
+                  <span>所引/Cited: <strong>acl:2023.findings-emnlp.214</strong></span>
+                  <span>正式/Formal: <strong>acl:2023.findings-emnlp.214</strong></span>
+                  <span>最新/Latest: <strong>acl:2023.findings-emnlp.214</strong></span>
+                  <span>推荐/Preferred: <strong>acl:2023.findings-emnlp.214</strong></span>
+                  <span>人工选择/Human: <strong>— (未选)</strong></span>
+                </div>
+                <table class="swiss-table field-table">
+                  <thead>
+                    <tr>
+                      <th style="width:11%">字段 / Field</th>
+                      <th style="width:21%">输入值 / Input</th>
+                      <th style="width:21%">所引核验值 / Cited Ref</th>
+                      <th style="width:18%">推荐版值 / Preferred</th>
+                      <th style="width:11%">结论 / Status</th>
+                      <th style="width:18%">理由与证据 / Evidence</th>
+                    </tr>
+                  </thead>
+                  <tbody><tr>
+                    <td class="mono">title</td>
+                    <td class="wrap">Extractive Summarization via ChatGPT for Faithful Summary Generation</td>
+                    <td class="wrap">Extractive Summarization via ChatGPT for Faithful Summary Generation</td>
+                    <td class="wrap">Extractive Summarization via ChatGPT for Faithful Summary Generation</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">标题完全匹配。 <span class="mono muted">[ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214]</span></td>
+                   </tr><tr>
+                    <td class="mono">author</td>
+                    <td class="wrap">Zhang, Haopeng and Liu, Xiao and Zhang, Jiawei</td>
+                    <td class="wrap">Zhang, Haopeng and Liu, Xiao and Zhang, Jiawei</td>
+                    <td class="wrap">Zhang, Haopeng and Liu, Xiao and Zhang, Jiawei</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">完整有序作者序列完全一致。 <span class="mono muted">[ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214]</span></td>
+                   </tr><tr>
+                    <td class="mono">year</td>
+                    <td class="wrap">2023</td>
+                    <td class="wrap">2023</td>
+                    <td class="wrap">2023</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">出版/提交年份与所引版本证据一致。 <span class="mono muted">[ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214]</span></td>
+                   </tr><tr>
+                    <td class="mono">booktitle</td>
+                    <td class="wrap">Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing</td>
+                    <td class="wrap">Findings of the Association for Computational Linguistics: EMNLP 2023</td>
+                    <td class="wrap">Findings of the Association for Computational Linguistics: EMNLP 2023</td>
+                    <td class="mono status-Incorrect">Incorrect</td>
+                    <td class="wrap">出版容器/Track 错误：输入写为 `Main` (Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing)，官方出版记录实际为 `Findings` (Findings of the Association for Computational Linguistics: EMNLP 2023)。 <span class="mono muted">[ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214]</span></td>
+                   </tr><tr>
+                    <td class="mono">doi</td>
+                    <td class="wrap">—</td>
+                    <td class="wrap">10.18653/v1/2023.findings-emnlp.214</td>
+                    <td class="wrap">10.18653/v1/2023.findings-emnlp.214</td>
+                    <td class="mono status-MissingOptional">MissingOptional</td>
+                    <td class="wrap">已核实版本存在可选字段 `doi`，建议补充。 <span class="mono muted">[ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214]</span></td>
+                   </tr><tr>
+                    <td class="mono">pages</td>
+                    <td class="wrap">3270--3278</td>
+                    <td class="wrap">3270-3278</td>
+                    <td class="wrap">3270-3278</td>
+                    <td class="mono status-Match">Match</td>
+                    <td class="wrap">页码/文章号与出版记录一致。 <span class="mono muted">[ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214]</span></td>
+                   </tr><tr>
+                    <td class="mono">publisher</td>
+                    <td class="wrap">—</td>
+                    <td class="wrap">Association for Computational Linguistics</td>
+                    <td class="wrap">Association for Computational Linguistics</td>
+                    <td class="mono status-MissingOptional">MissingOptional</td>
+                    <td class="wrap">已核实版本存在可选字段 `publisher`，建议补充。 <span class="mono muted">[ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214]</span></td>
+                   </tr><tr>
+                    <td class="mono">url</td>
+                    <td class="wrap">—</td>
+                    <td class="wrap">https://aclanthology.org/2023.findings-emnlp.214/</td>
+                    <td class="wrap">https://aclanthology.org/2023.findings-emnlp.214/</td>
+                    <td class="mono status-MissingOptional">MissingOptional</td>
+                    <td class="wrap">已核实版本存在可选字段 `url`，建议补充。 <span class="mono muted">[ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214]</span></td>
+                   </tr></tbody>
+                </table>
+                
+                <div class="ev-box"><div class="ev-item">
+                        <span class="mono">[ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214] acl (Direct · IdDerived)</span> · 2026-12-23T11:47:27.766897+00:00 · <a href="https://aclanthology.org/2023.findings-emnlp.214/" target="_blank" rel="noopener noreferrer" class="url-full">https://aclanthology.org/2023.findings-emnlp.214/</a>
+                       </div></div>
+               </article>
+  </div>
+
+  <h2>6. 人工决策轨迹 / Human Decision Audit Trail</h2>
+  <table class="swiss-table">
+    <thead>
+      <tr>
+        <th style="width:8%">修订</th>
+        <th style="width:18%">时间 / Timestamp</th>
+        <th style="width:18%">对象 / Target</th>
+        <th style="width:18%">动作 / Action</th>
+        <th style="width:18%">选定值 / Value</th>
+        <th style="width:20%">理由 / Rationale</th>
+      </tr>
+    </thead>
+    <tbody><tr><td colspan="6" class="muted">暂无人工干预记录 / No human decisions recorded</td></tr></tbody>
+  </table>
+</div>
+<script id="bibtrace-snapshot-data" type="application/json">{"overview":{"run_id":"run_6688c2737cab","parent_run_id":null,"is_sample":false,"file_name":"sample_references.bib","file_path":"examples/sample_references.bib","file_sha256":"159d9991892ea8bf31534cd6ae53dabd312aa8b8bd09fb3488df4bc35eaea033","file_encoding":"UTF-8","status":"COMPLETED","current_stage":"COMPLETED","revision":1,"rules_version":"2.0.0","app_version":"0.1.0","language":"zh-CN","counts":{"total":5,"queued":0,"active":0,"retry_wait":0,"processed":5,"cancelled":0,"scanned_blocks":6,"directive_count":1,"paper_count":5,"other_resource_count":0,"parse_error_count":0,"duplicate_key_count":0,"primary_status_counts":{"ERROR":2,"INCOMPLETE":1,"PASS":1,"REVIEW":1},"tag_counts":{"COVERAGE_LIMITED":1,"FIELD_ERROR":3,"MISSING_OPTIONAL":4,"NEEDS_REVIEW":3,"OPEN_CONFLICT":1,"PARTIAL_FIELD":1},"pending_review_entries":3,"same_version_dup_groups":1,"same_version_dup_entries":2,"reducible_entries":1},"frozen_sources":{"requested_sources":["acl_local","arxiv","crossref","datacite","dblp","openalex","semantic_scholar"],"effective_sources":["acl_local"],"skipped_sources":["arxiv","crossref","datacite","dblp","ieee","openalex","semantic_scholar"],"skip_reasons":{"arxiv":"LOCAL_ONLY_MODE","crossref":"LOCAL_ONLY_MODE","datacite":"LOCAL_ONLY_MODE","dblp":"LOCAL_ONLY_MODE","ieee":"SKIPPED_BY_USER","openalex":"LOCAL_ONLY_MODE","semantic_scholar":"LOCAL_ONLY_MODE"},"fallback_policy":"local_only","use_historical_cache":true,"rules_version":"2.0.0","index_versions":{"acl_local":"2026.12-seed"}},"directives":[{"kind":"@string","start_line":2,"end_line":2,"key":"naacl19","raw_text":"@string{naacl19 = \"Proceedings of NAACL-HLT 2019\"}"}],"warnings":[],"created_at":"2026-12-23T11:47:27.742121+00:00","started_at":"2026-12-23T11:47:27.757142+00:00","finished_at":"2026-12-23T11:47:27.769694+00:00","updated_at":"2026-12-23T11:47:27.769694+00:00"},"is_partial":false,"exported_at":"2026-12-23T11:47:27.791251+00:00","scope":"ALL","filter_description":null,"full_total_entries":5,"exported_entries_count":5,"provider_summary":{"acl_local":{"provider":"acl_local","requested":true,"effective":true,"skip_reason":null,"total_requests":11,"ok_count":11,"no_match_count":0,"cache_hit_count":0,"error_count":0,"affected_entries":5},"arxiv":{"provider":"arxiv","requested":true,"effective":false,"skip_reason":"LOCAL_ONLY_MODE","total_requests":0,"ok_count":0,"no_match_count":0,"cache_hit_count":0,"error_count":0,"affected_entries":0},"crossref":{"provider":"crossref","requested":true,"effective":false,"skip_reason":"LOCAL_ONLY_MODE","total_requests":0,"ok_count":0,"no_match_count":0,"cache_hit_count":0,"error_count":0,"affected_entries":0},"datacite":{"provider":"datacite","requested":true,"effective":false,"skip_reason":"LOCAL_ONLY_MODE","total_requests":0,"ok_count":0,"no_match_count":0,"cache_hit_count":0,"error_count":0,"affected_entries":0},"dblp":{"provider":"dblp","requested":true,"effective":false,"skip_reason":"LOCAL_ONLY_MODE","total_requests":0,"ok_count":0,"no_match_count":0,"cache_hit_count":0,"error_count":0,"affected_entries":0},"ieee":{"provider":"ieee","requested":false,"effective":false,"skip_reason":"SKIPPED_BY_USER","total_requests":0,"ok_count":0,"no_match_count":0,"cache_hit_count":0,"error_count":0,"affected_entries":0},"openalex":{"provider":"openalex","requested":true,"effective":false,"skip_reason":"LOCAL_ONLY_MODE","total_requests":0,"ok_count":0,"no_match_count":0,"cache_hit_count":0,"error_count":0,"affected_entries":0},"semantic_scholar":{"provider":"semantic_scholar","requested":true,"effective":false,"skip_reason":"LOCAL_ONLY_MODE","total_requests":0,"ok_count":0,"no_match_count":0,"cache_hit_count":0,"error_count":0,"affected_entries":0}},"entries":[{"entry_id":"run_6688c2737cab:1","ordinal":1,"bibkey":"devlin2018bert","raw_entry_type":"misc","resource_category":"PREPRINT","start_line":4,"end_line":11,"raw_bibtex":"@misc{devlin2018bert,\n  title = {{BERT}: Pre-training of Deep Bidirectional Transformers for Language Understanding},\n  author = {Devlin, Jacob and Chang, Ming-Wei and Lee, Kenton and Toutanova, Kristina},\n  year = {2018},\n  eprint = {1810.04805},\n  archivePrefix = {arXiv},\n  url = {https://arxiv.org/abs/1810.04805}\n}","parse_ok":true,"parse_errors":[],"raw_fields":{"archiveprefix":"arXiv","author":"Devlin, Jacob and Chang, Ming-Wei and Lee, Kenton and Toutanova, Kristina","eprint":"1810.04805","title":"{BERT}: Pre-training of Deep Bidirectional Transformers for Language Understanding","url":"https://arxiv.org/abs/1810.04805","year":"2018"},"normalized_fields":{"archiveprefix":"arXiv","author":"Devlin, Jacob and Chang, Ming-Wei and Lee, Kenton and Toutanova, Kristina","eprint":"1810.04805","title":"BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding","url":"https://arxiv.org/abs/1810.04805","year":"2018"},"extracted_ids":{"doi":null,"extra_dois":[],"arxiv_id":"1810.04805","arxiv_version":null,"acl_id":null,"dblp_key":null,"openreview_id":null,"isbn":null,"urls":["https://arxiv.org/abs/1810.04805"],"conflicting_ids":[]},"stage":"FINISHED","existence":"CONFIRMED","coverage":"PARTIAL","primary_status":"ERROR","missing_core":[],"missing_optional":[],"partial_fields":[],"incorrect_fields":["year"],"disputed_fields":[],"unknown_fields":["eprint"],"cited_version_id":"acl:N19-1423","preferred_version_id":"acl:N19-1423","formal_version_id":"acl:N19-1423","latest_version_id":"acl:N19-1423","human_choice_id":null,"review_state":"PENDING","needs_review":true,"must_disambiguate":false,"basis_changed":false,"version_search_status":"FOUND","reason_codes":["SKIPPED_BY_USER: arXiv provider disabled"],"recommended_actions":["核对并更正错误字段：year"],"tags":["FIELD_ERROR","COVERAGE_LIMITED","NEEDS_REVIEW"],"versions":[{"version_id":"acl:N19-1423","work_id":"work:run_6688c2737cab:1","version_type":"CONFERENCE_FORMAL","label":"ACL Anthology 2019 (N19-1423)","title":"BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding","normalized_title":"bert: pre-training of deep bidirectional transformers for language understanding","authors":[{"raw":"Devlin, Jacob","family":"Devlin","given":"Jacob","normalized_full":"jacob devlin","initials":"j","is_institution":false,"is_others":false},{"raw":"Chang, Ming-Wei","family":"Chang","given":"Ming-Wei","normalized_full":"ming-wei chang","initials":"mw","is_institution":false,"is_others":false},{"raw":"Lee, Kenton","family":"Lee","given":"Kenton","normalized_full":"kenton lee","initials":"k","is_institution":false,"is_others":false},{"raw":"Toutanova, Kristina","family":"Toutanova","given":"Kristina","normalized_full":"kristina toutanova","initials":"k","is_institution":false,"is_others":false}],"year":2019,"date_type":"print","date_raw":"2019","date_precision":"year","venue":"Proceedings of the 2019 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies, Volume 1 (Long and Short Papers)","track":"Main","volume":null,"number":null,"pages":"4171-4186","article_number":null,"publisher":"Association for Computational Linguistics","doi":"10.18653/v1/n19-1423","arxiv_id":null,"arxiv_version":null,"acl_id":"N19-1423","dblp_key":null,"openreview_id":null,"journal_ref":null,"canonical_url":"https://aclanthology.org/N19-1423/","score":0.9736842105263158,"match_track":"TITLE_PATH","source_role":"DIRECT","evidence_ids":["ev:run_6688c2737cab:1:acl:N19-1423"]}],"version_links":[],"fields":[{"field":"title","raw":"{BERT}: Pre-training of Deep Bidirectional Transformers for Language Understanding","normalized":"BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding","reference_value":"BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding","preferred_value":"BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding","status":"MATCH","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:1:acl:N19-1423"],"reason":"标题完全匹配。","suggestion":null},{"field":"author","raw":"Devlin, Jacob and Chang, Ming-Wei and Lee, Kenton and Toutanova, Kristina","normalized":"Devlin, Jacob and Chang, Ming-Wei and Lee, Kenton and Toutanova, Kristina","reference_value":"Devlin, Jacob and Chang, Ming-Wei and Lee, Kenton and Toutanova, Kristina","preferred_value":"Devlin, Jacob and Chang, Ming-Wei and Lee, Kenton and Toutanova, Kristina","status":"MATCH","severity":"NONE","author_diffs":[{"position":1,"input_author":"Devlin, Jacob","reference_author":"Devlin, Jacob","diff_kind":"MATCH"},{"position":2,"input_author":"Chang, Ming-Wei","reference_author":"Chang, Ming-Wei","diff_kind":"MATCH"},{"position":3,"input_author":"Lee, Kenton","reference_author":"Lee, Kenton","diff_kind":"MATCH"},{"position":4,"input_author":"Toutanova, Kristina","reference_author":"Toutanova, Kristina","diff_kind":"MATCH"}],"evidence_ids":["ev:run_6688c2737cab:1:acl:N19-1423"],"reason":"完整有序作者序列完全一致。","suggestion":null},{"field":"year","raw":"2018","normalized":"2018","reference_value":"2019","preferred_value":"2019","status":"INCORRECT","severity":"ERROR","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:1:acl:N19-1423"],"reason":"年份 `2018` 与所引版本核实年份 `2019` 不符。","suggestion":"2019"},{"field":"eprint","raw":"1810.04805","normalized":"1810.04805","reference_value":null,"preferred_value":null,"status":"UNKNOWN","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:1:acl:N19-1423"],"reason":"已核验来源未提供该字段值，无法据此判错。","suggestion":null},{"field":"url","raw":"https://arxiv.org/abs/1810.04805","normalized":"https://arxiv.org/abs/1810.04805","reference_value":"https://aclanthology.org/N19-1423/","preferred_value":"https://aclanthology.org/N19-1423/","status":"EQUIVALENT","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:1:acl:N19-1423"],"reason":"已引正式版并附对应预印本链接作为辅助访问入口，核验兼容。","suggestion":null}],"conflicts":[],"evidence":[{"evidence_id":"ev:run_6688c2737cab:1:acl:N19-1423","provider":"acl","source_role":"DIRECT","record_id":"N19-1423","record_url":"https://aclanthology.org/N19-1423/","url_label":"PAPER_PAGE","retrieved_at":"2026-12-23T11:47:27.760445+00:00","link_state":"ID_DERIVED","observed_fields":{"author":"Devlin, Jacob and Chang, Ming-Wei and Lee, Kenton and Toutanova, Kristina","booktitle":"Proceedings of the 2019 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies, Volume 1 (Long and Short Papers)","doi":"10.18653/v1/n19-1423","pages":"4171-4186","publisher":"Association for Computational Linguistics","title":"BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding","track":"Main","year":"2019"},"origin_upstream":"acl_anthology","snapshot_hash":"0fb0f78bdec94e09","from_cache":false}],"attempts":[{"attempt_id":"ad9b17f7-5b48-4009-b3cd-ee15f3a43b52","entry_id":"run_6688c2737cab:1","stage":"R1_ID","round":1,"provider":"arxiv","operation":"lookup_id","sanitized_query":"1810.04805","status":"SKIPPED_BY_USER","http_status":null,"candidates_count":0,"from_cache":false,"elapsed_ms":0,"error_detail":"SKIPPED_BY_USER: arXiv provider disabled","attempted_at":"2026-12-23T11:47:27.759742+00:00"},{"attempt_id":"bf9a7a14-bb23-4ec0-a73c-da08ee5cce0a","entry_id":"run_6688c2737cab:1","stage":"R2_TITLE","round":1,"provider":"acl_local","operation":"search_title","sanitized_query":"BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding","status":"OK","http_status":null,"candidates_count":1,"from_cache":false,"elapsed_ms":0,"error_detail":null,"attempted_at":"2026-12-23T11:47:27.760518+00:00"}]},{"entry_id":"run_6688c2737cab:2","ordinal":2,"bibkey":"zang2020multiwoz_wrong_doi","raw_entry_type":"inproceedings","resource_category":"CONFERENCE_PAPER","start_line":13,"end_line":20,"raw_bibtex":"@inproceedings{zang2020multiwoz_wrong_doi,\n  title = {{MultiWOZ} 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines},\n  author = {Zang, Xiaoxue and Rastogi, Abhinav and Srinivas, Sunkara and Gupta, Raghav and Zhang, Jianguo and Chen, Jindong},\n  booktitle = {Proceedings of the 2nd Workshop on Natural Language Processing for Conversational AI},\n  year = {2020},\n  pages = {109--117},\n  doi = {10.18653/v1/D18-1547}\n}","parse_ok":true,"parse_errors":[],"raw_fields":{"author":"Zang, Xiaoxue and Rastogi, Abhinav and Srinivas, Sunkara and Gupta, Raghav and Zhang, Jianguo and Chen, Jindong","booktitle":"Proceedings of the 2nd Workshop on Natural Language Processing for Conversational AI","doi":"10.18653/v1/D18-1547","pages":"109--117","title":"{MultiWOZ} 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines","year":"2020"},"normalized_fields":{"author":"Zang, Xiaoxue and Rastogi, Abhinav and Srinivas, Sunkara and Gupta, Raghav and Zhang, Jianguo and Chen, Jindong","booktitle":"Proceedings of the 2nd Workshop on Natural Language Processing for Conversational AI","doi":"10.18653/v1/d18-1547","pages":"109-117","title":"MultiWOZ 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines","year":"2020"},"extracted_ids":{"doi":"10.18653/v1/d18-1547","extra_dois":[],"arxiv_id":null,"arxiv_version":null,"acl_id":"D18-1547","dblp_key":null,"openreview_id":null,"isbn":null,"urls":[],"conflicting_ids":[]},"stage":"FINISHED","existence":"CONFIRMED","coverage":"COMPLETE","primary_status":"REVIEW","missing_core":[],"missing_optional":["publisher","url"],"partial_fields":[],"incorrect_fields":["doi"],"disputed_fields":[],"unknown_fields":[],"cited_version_id":"acl:2020.nlp4convai-1.13","preferred_version_id":"acl:2020.nlp4convai-1.13","formal_version_id":"acl:2020.nlp4convai-1.13","latest_version_id":"acl:2020.nlp4convai-1.13","human_choice_id":null,"review_state":"PENDING","needs_review":true,"must_disambiguate":false,"basis_changed":false,"version_search_status":"NOT_APPLICABLE","reason_codes":["IDENTIFIER_MISMATCH_TITLE_CONFIRMED"],"recommended_actions":["核对并更正错误字段：doi","存在机器未决冲突，请查看双方证据后人工裁决"],"tags":["MISSING_OPTIONAL","FIELD_ERROR","OPEN_CONFLICT","NEEDS_REVIEW"],"versions":[{"version_id":"acl:2020.nlp4convai-1.13","work_id":null,"version_type":"WORKSHOP","label":"ACL Anthology 2020 (2020.nlp4convai-1.13 · Workshop)","title":"MultiWOZ 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines","normalized_title":"multiwoz 2.2 : a dialogue dataset with additional annotation corrections and state tracking baselines","authors":[{"raw":"Zang, Xiaoxue","family":"Zang","given":"Xiaoxue","normalized_full":"xiaoxue zang","initials":"x","is_institution":false,"is_others":false},{"raw":"Rastogi, Abhinav","family":"Rastogi","given":"Abhinav","normalized_full":"abhinav rastogi","initials":"a","is_institution":false,"is_others":false},{"raw":"Srinivas, Sunkara","family":"Srinivas","given":"Sunkara","normalized_full":"sunkara srinivas","initials":"s","is_institution":false,"is_others":false},{"raw":"Gupta, Raghav","family":"Gupta","given":"Raghav","normalized_full":"raghav gupta","initials":"r","is_institution":false,"is_others":false},{"raw":"Zhang, Jianguo","family":"Zhang","given":"Jianguo","normalized_full":"jianguo zhang","initials":"j","is_institution":false,"is_others":false},{"raw":"Chen, Jindong","family":"Chen","given":"Jindong","normalized_full":"jindong chen","initials":"j","is_institution":false,"is_others":false}],"year":2020,"date_type":"print","date_raw":"2020","date_precision":"year","venue":"Proceedings of the 2nd Workshop on Natural Language Processing for Conversational AI","track":"Workshop","volume":null,"number":null,"pages":"109-117","article_number":null,"publisher":"Association for Computational Linguistics","doi":"10.18653/v1/2020.nlp4convai-1.13","arxiv_id":null,"arxiv_version":null,"acl_id":"2020.nlp4convai-1.13","dblp_key":null,"openreview_id":null,"journal_ref":null,"canonical_url":"https://aclanthology.org/2020.nlp4convai-1.13/","score":1.0,"match_track":"TITLE_PATH","source_role":"DIRECT","evidence_ids":["ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13"]},{"version_id":"acl:D18-1547","work_id":null,"version_type":"CONFERENCE_FORMAL","label":"ACL Anthology 2018 (D18-1547)","title":"MultiWOZ - A Large-Scale Multi-Domain Wizard-of-Oz Dataset for Task-Oriented Dialogue Modelling","normalized_title":"multiwoz - a large-scale multi-domain wizard-of-oz dataset for task-oriented dialogue modelling","authors":[{"raw":"Budzianowski, Pawe{\\l}","family":"Budzianowski","given":"Paweł","normalized_full":"paweł budzianowski","initials":"p","is_institution":false,"is_others":false},{"raw":"Wen, Tsung-Hsien","family":"Wen","given":"Tsung-Hsien","normalized_full":"tsung-hsien wen","initials":"th","is_institution":false,"is_others":false},{"raw":"Tseng, Bo-Hsiang","family":"Tseng","given":"Bo-Hsiang","normalized_full":"bo-hsiang tseng","initials":"bh","is_institution":false,"is_others":false},{"raw":"Casanueva, I{\\~n}igo","family":"Casanueva","given":"Iñigo","normalized_full":"iñigo casanueva","initials":"i","is_institution":false,"is_others":false},{"raw":"Ultes, Stefan","family":"Ultes","given":"Stefan","normalized_full":"stefan ultes","initials":"s","is_institution":false,"is_others":false},{"raw":"Ramadan, Osman","family":"Ramadan","given":"Osman","normalized_full":"osman ramadan","initials":"o","is_institution":false,"is_others":false},{"raw":"Ga{\\v{s}}i{\\'c}, Milica","family":"Gašić","given":"Milica","normalized_full":"milica gašić","initials":"m","is_institution":false,"is_others":false}],"year":2018,"date_type":"print","date_raw":"2018","date_precision":"year","venue":"Proceedings of the 2018 Conference on Empirical Methods in Natural Language Processing","track":"Main","volume":null,"number":null,"pages":"5016-5026","article_number":null,"publisher":"Association for Computational Linguistics","doi":"10.18653/v1/d18-1547","arxiv_id":null,"arxiv_version":null,"acl_id":"D18-1547","dblp_key":null,"openreview_id":null,"journal_ref":null,"canonical_url":"https://aclanthology.org/D18-1547/","score":0.1793327067669173,"match_track":"ID_PATH","source_role":"DIRECT","evidence_ids":["ev:run_6688c2737cab:2:acl:D18-1547"]}],"version_links":[],"fields":[{"field":"title","raw":"{MultiWOZ} 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines","normalized":"MultiWOZ 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines","reference_value":"MultiWOZ 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines","preferred_value":"MultiWOZ 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines","status":"MATCH","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13"],"reason":"标题完全匹配。","suggestion":null},{"field":"author","raw":"Zang, Xiaoxue and Rastogi, Abhinav and Srinivas, Sunkara and Gupta, Raghav and Zhang, Jianguo and Chen, Jindong","normalized":"Zang, Xiaoxue and Rastogi, Abhinav and Srinivas, Sunkara and Gupta, Raghav and Zhang, Jianguo and Chen, Jindong","reference_value":"Zang, Xiaoxue and Rastogi, Abhinav and Srinivas, Sunkara and Gupta, Raghav and Zhang, Jianguo and Chen, Jindong","preferred_value":"Zang, Xiaoxue and Rastogi, Abhinav and Srinivas, Sunkara and Gupta, Raghav and Zhang, Jianguo and Chen, Jindong","status":"MATCH","severity":"NONE","author_diffs":[{"position":1,"input_author":"Zang, Xiaoxue","reference_author":"Zang, Xiaoxue","diff_kind":"MATCH"},{"position":2,"input_author":"Rastogi, Abhinav","reference_author":"Rastogi, Abhinav","diff_kind":"MATCH"},{"position":3,"input_author":"Srinivas, Sunkara","reference_author":"Srinivas, Sunkara","diff_kind":"MATCH"},{"position":4,"input_author":"Gupta, Raghav","reference_author":"Gupta, Raghav","diff_kind":"MATCH"},{"position":5,"input_author":"Zhang, Jianguo","reference_author":"Zhang, Jianguo","diff_kind":"MATCH"},{"position":6,"input_author":"Chen, Jindong","reference_author":"Chen, Jindong","diff_kind":"MATCH"}],"evidence_ids":["ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13"],"reason":"完整有序作者序列完全一致。","suggestion":null},{"field":"year","raw":"2020","normalized":"2020","reference_value":"2020","preferred_value":"2020","status":"MATCH","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13"],"reason":"出版/提交年份与所引版本证据一致。","suggestion":null},{"field":"booktitle","raw":"Proceedings of the 2nd Workshop on Natural Language Processing for Conversational AI","normalized":"Proceedings of the 2nd Workshop on Natural Language Processing for Conversational AI","reference_value":"Proceedings of the 2nd Workshop on Natural Language Processing for Conversational AI","preferred_value":"Proceedings of the 2nd Workshop on Natural Language Processing for Conversational AI","status":"MATCH","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13"],"reason":"出版容器名称完全一致。","suggestion":null},{"field":"doi","raw":"10.18653/v1/D18-1547","normalized":"10.18653/v1/d18-1547","reference_value":"10.18653/v1/2020.nlp4convai-1.13","preferred_value":"10.18653/v1/2020.nlp4convai-1.13","status":"INCORRECT","severity":"ERROR","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13"],"reason":"输入 DOI 与所引文献真实 DOI `10.18653/v1/2020.nlp4convai-1.13` 不符。","suggestion":"10.18653/v1/2020.nlp4convai-1.13"},{"field":"pages","raw":"109--117","normalized":"109-117","reference_value":"109-117","preferred_value":"109-117","status":"MATCH","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13"],"reason":"页码/文章号与出版记录一致。","suggestion":null},{"field":"publisher","raw":null,"normalized":null,"reference_value":"Association for Computational Linguistics","preferred_value":"Association for Computational Linguistics","status":"MISSING_OPTIONAL","severity":"INFO","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13"],"reason":"已核实版本存在可选字段 `publisher`，建议补充。","suggestion":"Association for Computational Linguistics"},{"field":"url","raw":null,"normalized":null,"reference_value":"https://aclanthology.org/2020.nlp4convai-1.13/","preferred_value":"https://aclanthology.org/2020.nlp4convai-1.13/","status":"MISSING_OPTIONAL","severity":"INFO","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13"],"reason":"已核实版本存在可选字段 `url`，建议补充。","suggestion":"https://aclanthology.org/2020.nlp4convai-1.13/"}],"conflicts":[{"conflict_id":"c:run_6688c2737cab:2:id_mismatch","type":"IDENTIFIER_MISMATCH","field":"doi","alternatives":[{"value":"10.18653/v1/d18-1547 (MultiWOZ - A Large-Scale Multi-Domain Wizard-of-Oz Dataset for Task-Oriented Dialogue Modelling)","version_id":"acl:D18-1547","evidence_id":"ev:run_6688c2737cab:2:acl:D18-1547","label":"输入 DOI 实际指向的另一篇论文 / Target of input DOI"},{"value":"10.18653/v1/2020.nlp4convai-1.13 (MultiWOZ 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines)","version_id":"acl:2020.nlp4convai-1.13","evidence_id":"ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13","label":"题名与作者匹配的真实文献 / Matched work by title \u0026 authors"}],"state":"OPEN","selected_value":null,"rule_id":"ID_MISMATCH_01","reason":"题名与作者强匹配《MultiWOZ 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines》，但输入的标识符 `10.18653/v1/d18-1547` 实际指向另一篇文献《MultiWOZ - A Large-Scale Multi-Domain Wizard-of-Oz Dataset for Task-Oriented Dialogue Modelling》。已保留双方证据链接。","created_at":"2026-12-23T11:47:27.763374+00:00"}],"evidence":[{"evidence_id":"ev:run_6688c2737cab:2:acl:2020.nlp4convai-1.13","provider":"acl","source_role":"DIRECT","record_id":"2020.nlp4convai-1.13","record_url":"https://aclanthology.org/2020.nlp4convai-1.13/","url_label":"PAPER_PAGE","retrieved_at":"2026-12-23T11:47:27.760775+00:00","link_state":"ID_DERIVED","observed_fields":{"author":"Zang, Xiaoxue and Rastogi, Abhinav and Srinivas, Sunkara and Gupta, Raghav and Zhang, Jianguo and Chen, Jindong","booktitle":"Proceedings of the 2nd Workshop on Natural Language Processing for Conversational AI","doi":"10.18653/v1/2020.nlp4convai-1.13","pages":"109-117","publisher":"Association for Computational Linguistics","title":"MultiWOZ 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines","track":"Workshop","year":"2020"},"origin_upstream":"acl_anthology","snapshot_hash":"c39fb6266e8a54cf","from_cache":false},{"evidence_id":"ev:run_6688c2737cab:2:acl:D18-1547","provider":"acl","source_role":"DIRECT","record_id":"D18-1547","record_url":"https://aclanthology.org/D18-1547/","url_label":"PAPER_PAGE","retrieved_at":"2026-12-23T11:47:27.759484+00:00","link_state":"ID_DERIVED","observed_fields":{"author":"Budzianowski, Paweł and Wen, Tsung-Hsien and Tseng, Bo-Hsiang and Casanueva, Iñigo and Ultes, Stefan and Ramadan, Osman and Gašić, Milica","booktitle":"Proceedings of the 2018 Conference on Empirical Methods in Natural Language Processing","doi":"10.18653/v1/d18-1547","pages":"5016-5026","publisher":"Association for Computational Linguistics","title":"MultiWOZ - A Large-Scale Multi-Domain Wizard-of-Oz Dataset for Task-Oriented Dialogue Modelling","track":"Main","year":"2018"},"origin_upstream":"acl_anthology","snapshot_hash":"23e205c35fd6589f","from_cache":false}],"attempts":[{"attempt_id":"63290da0-90fa-4311-bac3-984e86d18c61","entry_id":"run_6688c2737cab:2","stage":"R1_ID","round":1,"provider":"acl_local","operation":"lookup_id","sanitized_query":"10.18653/v1/d18-1547","status":"OK","http_status":null,"candidates_count":1,"from_cache":false,"elapsed_ms":0,"error_detail":null,"attempted_at":"2026-12-23T11:47:27.759513+00:00"},{"attempt_id":"81abd313-8a6b-4775-8109-0efd3756bb36","entry_id":"run_6688c2737cab:2","stage":"R1_ID","round":1,"provider":"acl_local","operation":"lookup_id","sanitized_query":"D18-1547","status":"OK","http_status":null,"candidates_count":1,"from_cache":false,"elapsed_ms":0,"error_detail":null,"attempted_at":"2026-12-23T11:47:27.759947+00:00"},{"attempt_id":"921626c5-830a-4faa-aab8-9bb24c8db2ed","entry_id":"run_6688c2737cab:2","stage":"R2_TITLE","round":1,"provider":"acl_local","operation":"search_title","sanitized_query":"MultiWOZ 2.2 : A Dialogue Dataset with Additional Annotation Corrections and State Tracking Baselines","status":"OK","http_status":null,"candidates_count":1,"from_cache":false,"elapsed_ms":0,"error_detail":null,"attempted_at":"2026-12-23T11:47:27.760799+00:00"}]},{"entry_id":"run_6688c2737cab:3","ordinal":3,"bibkey":"lewis2020bart_primary","raw_entry_type":"inproceedings","resource_category":"CONFERENCE_PAPER","start_line":22,"end_line":29,"raw_bibtex":"@inproceedings{lewis2020bart_primary,\n  title = {{BART}: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension},\n  author = {Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke},\n  booktitle = {Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics},\n  year = {2020},\n  pages = {7871--7880},\n  doi = {10.18653/v1/2020.acl-main.703}\n}","parse_ok":true,"parse_errors":[],"raw_fields":{"author":"Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke","booktitle":"Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics","doi":"10.18653/v1/2020.acl-main.703","pages":"7871--7880","title":"{BART}: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","year":"2020"},"normalized_fields":{"author":"Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke","booktitle":"Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics","doi":"10.18653/v1/2020.acl-main.703","pages":"7871-7880","title":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","year":"2020"},"extracted_ids":{"doi":"10.18653/v1/2020.acl-main.703","extra_dois":[],"arxiv_id":null,"arxiv_version":null,"acl_id":"2020.acl-main.703","dblp_key":null,"openreview_id":null,"isbn":null,"urls":[],"conflicting_ids":[]},"stage":"FINISHED","existence":"CONFIRMED","coverage":"COMPLETE","primary_status":"PASS","missing_core":[],"missing_optional":["publisher","url"],"partial_fields":[],"incorrect_fields":[],"disputed_fields":[],"unknown_fields":[],"cited_version_id":"acl:2020.acl-main.703","preferred_version_id":"acl:2020.acl-main.703","formal_version_id":"acl:2020.acl-main.703","latest_version_id":"acl:2020.acl-main.703","human_choice_id":null,"review_state":"NOT_REQUIRED","needs_review":false,"must_disambiguate":false,"basis_changed":false,"version_search_status":"NOT_APPLICABLE","reason_codes":[],"recommended_actions":[],"tags":["MISSING_OPTIONAL"],"versions":[{"version_id":"acl:2020.acl-main.703","work_id":"work:run_6688c2737cab:3","version_type":"CONFERENCE_FORMAL","label":"ACL Anthology 2020 (2020.acl-main.703)","title":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","normalized_title":"bart: denoising sequence-to-sequence pre-training for natural language generation, translation, and comprehension","authors":[{"raw":"Lewis, Mike","family":"Lewis","given":"Mike","normalized_full":"mike lewis","initials":"m","is_institution":false,"is_others":false},{"raw":"Liu, Yinhan","family":"Liu","given":"Yinhan","normalized_full":"yinhan liu","initials":"y","is_institution":false,"is_others":false},{"raw":"Goyal, Naman","family":"Goyal","given":"Naman","normalized_full":"naman goyal","initials":"n","is_institution":false,"is_others":false},{"raw":"Ghazvininejad, Marjan","family":"Ghazvininejad","given":"Marjan","normalized_full":"marjan ghazvininejad","initials":"m","is_institution":false,"is_others":false},{"raw":"Mohamed, Abdelrahman","family":"Mohamed","given":"Abdelrahman","normalized_full":"abdelrahman mohamed","initials":"a","is_institution":false,"is_others":false},{"raw":"Levy, Omer","family":"Levy","given":"Omer","normalized_full":"omer levy","initials":"o","is_institution":false,"is_others":false},{"raw":"Stoyanov, Veselin","family":"Stoyanov","given":"Veselin","normalized_full":"veselin stoyanov","initials":"v","is_institution":false,"is_others":false},{"raw":"Zettlemoyer, Luke","family":"Zettlemoyer","given":"Luke","normalized_full":"luke zettlemoyer","initials":"l","is_institution":false,"is_others":false}],"year":2020,"date_type":"print","date_raw":"2020","date_precision":"year","venue":"Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics","track":"Main","volume":null,"number":null,"pages":"7871-7880","article_number":null,"publisher":"Association for Computational Linguistics","doi":"10.18653/v1/2020.acl-main.703","arxiv_id":null,"arxiv_version":null,"acl_id":"2020.acl-main.703","dblp_key":null,"openreview_id":null,"journal_ref":null,"canonical_url":"https://aclanthology.org/2020.acl-main.703/","score":1.0,"match_track":"ID_PATH","source_role":"DIRECT","evidence_ids":["ev:run_6688c2737cab:3:acl:2020.acl-main.703"]}],"version_links":[],"fields":[{"field":"title","raw":"{BART}: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","normalized":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","reference_value":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","preferred_value":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","status":"MATCH","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:3:acl:2020.acl-main.703"],"reason":"标题完全匹配。","suggestion":null},{"field":"author","raw":"Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke","normalized":"Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke","reference_value":"Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke","preferred_value":"Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke","status":"MATCH","severity":"NONE","author_diffs":[{"position":1,"input_author":"Lewis, Mike","reference_author":"Lewis, Mike","diff_kind":"MATCH"},{"position":2,"input_author":"Liu, Yinhan","reference_author":"Liu, Yinhan","diff_kind":"MATCH"},{"position":3,"input_author":"Goyal, Naman","reference_author":"Goyal, Naman","diff_kind":"MATCH"},{"position":4,"input_author":"Ghazvininejad, Marjan","reference_author":"Ghazvininejad, Marjan","diff_kind":"MATCH"},{"position":5,"input_author":"Mohamed, Abdelrahman","reference_author":"Mohamed, Abdelrahman","diff_kind":"MATCH"},{"position":6,"input_author":"Levy, Omer","reference_author":"Levy, Omer","diff_kind":"MATCH"},{"position":7,"input_author":"Stoyanov, Veselin","reference_author":"Stoyanov, Veselin","diff_kind":"MATCH"},{"position":8,"input_author":"Zettlemoyer, Luke","reference_author":"Zettlemoyer, Luke","diff_kind":"MATCH"}],"evidence_ids":["ev:run_6688c2737cab:3:acl:2020.acl-main.703"],"reason":"完整有序作者序列完全一致。","suggestion":null},{"field":"year","raw":"2020","normalized":"2020","reference_value":"2020","preferred_value":"2020","status":"MATCH","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:3:acl:2020.acl-main.703"],"reason":"出版/提交年份与所引版本证据一致。","suggestion":null},{"field":"booktitle","raw":"Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics","normalized":"Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics","reference_value":"Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics","preferred_value":"Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics","status":"MATCH","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:3:acl:2020.acl-main.703"],"reason":"出版容器名称完全一致。","suggestion":null},{"field":"doi","raw":"10.18653/v1/2020.acl-main.703","normalized":"10.18653/v1/2020.acl-main.703","reference_value":"10.18653/v1/2020.acl-main.703","preferred_value":"10.18653/v1/2020.acl-main.703","status":"MATCH","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:3:acl:2020.acl-main.703"],"reason":"DOI 与官方登记一致。","suggestion":null},{"field":"pages","raw":"7871--7880","normalized":"7871-7880","reference_value":"7871-7880","preferred_value":"7871-7880","status":"MATCH","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:3:acl:2020.acl-main.703"],"reason":"页码/文章号与出版记录一致。","suggestion":null},{"field":"publisher","raw":null,"normalized":null,"reference_value":"Association for Computational Linguistics","preferred_value":"Association for Computational Linguistics","status":"MISSING_OPTIONAL","severity":"INFO","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:3:acl:2020.acl-main.703"],"reason":"已核实版本存在可选字段 `publisher`，建议补充。","suggestion":"Association for Computational Linguistics"},{"field":"url","raw":null,"normalized":null,"reference_value":"https://aclanthology.org/2020.acl-main.703/","preferred_value":"https://aclanthology.org/2020.acl-main.703/","status":"MISSING_OPTIONAL","severity":"INFO","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:3:acl:2020.acl-main.703"],"reason":"已核实版本存在可选字段 `url`，建议补充。","suggestion":"https://aclanthology.org/2020.acl-main.703/"}],"conflicts":[],"evidence":[{"evidence_id":"ev:run_6688c2737cab:3:acl:2020.acl-main.703","provider":"acl","source_role":"DIRECT","record_id":"2020.acl-main.703","record_url":"https://aclanthology.org/2020.acl-main.703/","url_label":"PAPER_PAGE","retrieved_at":"2026-12-23T11:47:27.759630+00:00","link_state":"ID_DERIVED","observed_fields":{"author":"Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke","booktitle":"Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics","doi":"10.18653/v1/2020.acl-main.703","pages":"7871-7880","publisher":"Association for Computational Linguistics","title":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","track":"Main","year":"2020"},"origin_upstream":"acl_anthology","snapshot_hash":"1ca1a91d026eff1e","from_cache":false}],"attempts":[{"attempt_id":"754480e4-9cbb-4394-8664-d97bc2252e09","entry_id":"run_6688c2737cab:3","stage":"R1_ID","round":1,"provider":"acl_local","operation":"lookup_id","sanitized_query":"10.18653/v1/2020.acl-main.703","status":"OK","http_status":null,"candidates_count":1,"from_cache":false,"elapsed_ms":0,"error_detail":null,"attempted_at":"2026-12-23T11:47:27.759702+00:00"},{"attempt_id":"fedbac47-56e5-4760-9d8a-039dea9a1086","entry_id":"run_6688c2737cab:3","stage":"R1_ID","round":1,"provider":"acl_local","operation":"lookup_id","sanitized_query":"2020.acl-main.703","status":"OK","http_status":null,"candidates_count":1,"from_cache":false,"elapsed_ms":0,"error_detail":null,"attempted_at":"2026-12-23T11:47:27.760380+00:00"},{"attempt_id":"6899667e-a86e-40ac-88e6-33105eec5240","entry_id":"run_6688c2737cab:3","stage":"R2_TITLE","round":1,"provider":"acl_local","operation":"search_title","sanitized_query":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","status":"OK","http_status":null,"candidates_count":1,"from_cache":false,"elapsed_ms":0,"error_detail":null,"attempted_at":"2026-12-23T11:47:27.760762+00:00"}]},{"entry_id":"run_6688c2737cab:4","ordinal":4,"bibkey":"lewis2020bart_truncated_dup","raw_entry_type":"inproceedings","resource_category":"CONFERENCE_PAPER","start_line":31,"end_line":37,"raw_bibtex":"@inproceedings{lewis2020bart_truncated_dup,\n  title = {BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension},\n  author = {Lewis, Mike and others},\n  booktitle = {ACL},\n  year = {2020},\n  doi = {10.18653/v1/2020.acl-main.703}\n}","parse_ok":true,"parse_errors":[],"raw_fields":{"author":"Lewis, Mike and others","booktitle":"ACL","doi":"10.18653/v1/2020.acl-main.703","title":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","year":"2020"},"normalized_fields":{"author":"Lewis, Mike and others","booktitle":"ACL","doi":"10.18653/v1/2020.acl-main.703","title":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","year":"2020"},"extracted_ids":{"doi":"10.18653/v1/2020.acl-main.703","extra_dois":[],"arxiv_id":null,"arxiv_version":null,"acl_id":"2020.acl-main.703","dblp_key":null,"openreview_id":null,"isbn":null,"urls":[],"conflicting_ids":[]},"stage":"FINISHED","existence":"CONFIRMED","coverage":"COMPLETE","primary_status":"INCOMPLETE","missing_core":[],"missing_optional":["pages","publisher","url"],"partial_fields":["author"],"incorrect_fields":[],"disputed_fields":[],"unknown_fields":[],"cited_version_id":"acl:2020.acl-main.703","preferred_version_id":"acl:2020.acl-main.703","formal_version_id":"acl:2020.acl-main.703","latest_version_id":"acl:2020.acl-main.703","human_choice_id":null,"review_state":"NOT_REQUIRED","needs_review":false,"must_disambiguate":false,"basis_changed":false,"version_search_status":"NOT_APPLICABLE","reason_codes":[],"recommended_actions":[],"tags":["MISSING_OPTIONAL","PARTIAL_FIELD"],"versions":[{"version_id":"acl:2020.acl-main.703","work_id":"work:run_6688c2737cab:4","version_type":"CONFERENCE_FORMAL","label":"ACL Anthology 2020 (2020.acl-main.703)","title":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","normalized_title":"bart: denoising sequence-to-sequence pre-training for natural language generation, translation, and comprehension","authors":[{"raw":"Lewis, Mike","family":"Lewis","given":"Mike","normalized_full":"mike lewis","initials":"m","is_institution":false,"is_others":false},{"raw":"Liu, Yinhan","family":"Liu","given":"Yinhan","normalized_full":"yinhan liu","initials":"y","is_institution":false,"is_others":false},{"raw":"Goyal, Naman","family":"Goyal","given":"Naman","normalized_full":"naman goyal","initials":"n","is_institution":false,"is_others":false},{"raw":"Ghazvininejad, Marjan","family":"Ghazvininejad","given":"Marjan","normalized_full":"marjan ghazvininejad","initials":"m","is_institution":false,"is_others":false},{"raw":"Mohamed, Abdelrahman","family":"Mohamed","given":"Abdelrahman","normalized_full":"abdelrahman mohamed","initials":"a","is_institution":false,"is_others":false},{"raw":"Levy, Omer","family":"Levy","given":"Omer","normalized_full":"omer levy","initials":"o","is_institution":false,"is_others":false},{"raw":"Stoyanov, Veselin","family":"Stoyanov","given":"Veselin","normalized_full":"veselin stoyanov","initials":"v","is_institution":false,"is_others":false},{"raw":"Zettlemoyer, Luke","family":"Zettlemoyer","given":"Luke","normalized_full":"luke zettlemoyer","initials":"l","is_institution":false,"is_others":false}],"year":2020,"date_type":"print","date_raw":"2020","date_precision":"year","venue":"Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics","track":"Main","volume":null,"number":null,"pages":"7871-7880","article_number":null,"publisher":"Association for Computational Linguistics","doi":"10.18653/v1/2020.acl-main.703","arxiv_id":null,"arxiv_version":null,"acl_id":"2020.acl-main.703","dblp_key":null,"openreview_id":null,"journal_ref":null,"canonical_url":"https://aclanthology.org/2020.acl-main.703/","score":0.926,"match_track":"ID_PATH","source_role":"DIRECT","evidence_ids":["ev:run_6688c2737cab:4:acl:2020.acl-main.703"]}],"version_links":[],"fields":[{"field":"title","raw":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","normalized":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","reference_value":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","preferred_value":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","status":"MATCH","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:4:acl:2020.acl-main.703"],"reason":"标题完全匹配。","suggestion":null},{"field":"author","raw":"Lewis, Mike and others","normalized":"Lewis, Mike and others","reference_value":"Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke","preferred_value":"Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke","status":"PARTIAL","severity":"WARNING","author_diffs":[{"position":1,"input_author":"Lewis, Mike","reference_author":"Lewis, Mike","diff_kind":"MATCH"},{"position":2,"input_author":"and others","reference_author":"Liu, Yinhan","diff_kind":"TRUNCATED_ET_AL"},{"position":3,"input_author":"and others","reference_author":"Goyal, Naman","diff_kind":"TRUNCATED_ET_AL"},{"position":4,"input_author":"and others","reference_author":"Ghazvininejad, Marjan","diff_kind":"TRUNCATED_ET_AL"},{"position":5,"input_author":"and others","reference_author":"Mohamed, Abdelrahman","diff_kind":"TRUNCATED_ET_AL"},{"position":6,"input_author":"and others","reference_author":"Levy, Omer","diff_kind":"TRUNCATED_ET_AL"},{"position":7,"input_author":"and others","reference_author":"Stoyanov, Veselin","diff_kind":"TRUNCATED_ET_AL"},{"position":8,"input_author":"and others","reference_author":"Zettlemoyer, Luke","diff_kind":"TRUNCATED_ET_AL"}],"evidence_ids":["ev:run_6688c2737cab:4:acl:2020.acl-main.703"],"reason":"作者列表使用 `and others` 截断（仅列出 1/8 位作者），建议补全完整作者序列。","suggestion":"Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke"},{"field":"year","raw":"2020","normalized":"2020","reference_value":"2020","preferred_value":"2020","status":"MATCH","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:4:acl:2020.acl-main.703"],"reason":"出版/提交年份与所引版本证据一致。","suggestion":null},{"field":"booktitle","raw":"ACL","normalized":"ACL","reference_value":"Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics","preferred_value":"Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics","status":"EQUIVALENT","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:4:acl:2020.acl-main.703"],"reason":"出版容器简称/全称及 Track 一致。","suggestion":null},{"field":"doi","raw":"10.18653/v1/2020.acl-main.703","normalized":"10.18653/v1/2020.acl-main.703","reference_value":"10.18653/v1/2020.acl-main.703","preferred_value":"10.18653/v1/2020.acl-main.703","status":"MATCH","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:4:acl:2020.acl-main.703"],"reason":"DOI 与官方登记一致。","suggestion":null},{"field":"pages","raw":null,"normalized":null,"reference_value":"7871-7880","preferred_value":"7871-7880","status":"MISSING_OPTIONAL","severity":"INFO","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:4:acl:2020.acl-main.703"],"reason":"已核实版本存在可选字段 `pages`，建议补充。","suggestion":"7871-7880"},{"field":"publisher","raw":null,"normalized":null,"reference_value":"Association for Computational Linguistics","preferred_value":"Association for Computational Linguistics","status":"MISSING_OPTIONAL","severity":"INFO","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:4:acl:2020.acl-main.703"],"reason":"已核实版本存在可选字段 `publisher`，建议补充。","suggestion":"Association for Computational Linguistics"},{"field":"url","raw":null,"normalized":null,"reference_value":"https://aclanthology.org/2020.acl-main.703/","preferred_value":"https://aclanthology.org/2020.acl-main.703/","status":"MISSING_OPTIONAL","severity":"INFO","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:4:acl:2020.acl-main.703"],"reason":"已核实版本存在可选字段 `url`，建议补充。","suggestion":"https://aclanthology.org/2020.acl-main.703/"}],"conflicts":[],"evidence":[{"evidence_id":"ev:run_6688c2737cab:4:acl:2020.acl-main.703","provider":"acl","source_role":"DIRECT","record_id":"2020.acl-main.703","record_url":"https://aclanthology.org/2020.acl-main.703/","url_label":"PAPER_PAGE","retrieved_at":"2026-12-23T11:47:27.759536+00:00","link_state":"ID_DERIVED","observed_fields":{"author":"Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke","booktitle":"Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics","doi":"10.18653/v1/2020.acl-main.703","pages":"7871-7880","publisher":"Association for Computational Linguistics","title":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","track":"Main","year":"2020"},"origin_upstream":"acl_anthology","snapshot_hash":"1ca1a91d026eff1e","from_cache":false}],"attempts":[{"attempt_id":"8fd428ec-30ea-4080-bf5e-693832bc55df","entry_id":"run_6688c2737cab:4","stage":"R1_ID","round":1,"provider":"acl_local","operation":"lookup_id","sanitized_query":"10.18653/v1/2020.acl-main.703","status":"OK","http_status":null,"candidates_count":1,"from_cache":false,"elapsed_ms":0,"error_detail":null,"attempted_at":"2026-12-23T11:47:27.759557+00:00"},{"attempt_id":"ee4def65-74f5-4428-87f3-80af83059c43","entry_id":"run_6688c2737cab:4","stage":"R1_ID","round":1,"provider":"acl_local","operation":"lookup_id","sanitized_query":"2020.acl-main.703","status":"OK","http_status":null,"candidates_count":1,"from_cache":false,"elapsed_ms":0,"error_detail":null,"attempted_at":"2026-12-23T11:47:27.760191+00:00"},{"attempt_id":"46fea21f-c2c0-4cc8-97d0-6597e7288308","entry_id":"run_6688c2737cab:4","stage":"R2_TITLE","round":1,"provider":"acl_local","operation":"search_title","sanitized_query":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","status":"OK","http_status":null,"candidates_count":1,"from_cache":false,"elapsed_ms":0,"error_detail":null,"attempted_at":"2026-12-23T11:47:27.760771+00:00"}]},{"entry_id":"run_6688c2737cab:5","ordinal":5,"bibkey":"zhang2023findings_mislabeled_main","raw_entry_type":"inproceedings","resource_category":"CONFERENCE_PAPER","start_line":39,"end_line":45,"raw_bibtex":"@inproceedings{zhang2023findings_mislabeled_main,\n  title = {Extractive Summarization via ChatGPT for Faithful Summary Generation},\n  author = {Zhang, Haopeng and Liu, Xiao and Zhang, Jiawei},\n  booktitle = {Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing},\n  year = {2023},\n  pages = {3270--3278}\n}","parse_ok":true,"parse_errors":[],"raw_fields":{"author":"Zhang, Haopeng and Liu, Xiao and Zhang, Jiawei","booktitle":"Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing","pages":"3270--3278","title":"Extractive Summarization via ChatGPT for Faithful Summary Generation","year":"2023"},"normalized_fields":{"author":"Zhang, Haopeng and Liu, Xiao and Zhang, Jiawei","booktitle":"Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing","pages":"3270-3278","title":"Extractive Summarization via ChatGPT for Faithful Summary Generation","year":"2023"},"extracted_ids":{"doi":null,"extra_dois":[],"arxiv_id":null,"arxiv_version":null,"acl_id":null,"dblp_key":null,"openreview_id":null,"isbn":null,"urls":[],"conflicting_ids":[]},"stage":"FINISHED","existence":"CONFIRMED","coverage":"COMPLETE","primary_status":"ERROR","missing_core":[],"missing_optional":["doi","publisher","url"],"partial_fields":[],"incorrect_fields":["booktitle"],"disputed_fields":[],"unknown_fields":[],"cited_version_id":"acl:2023.findings-emnlp.214","preferred_version_id":"acl:2023.findings-emnlp.214","formal_version_id":"acl:2023.findings-emnlp.214","latest_version_id":"acl:2023.findings-emnlp.214","human_choice_id":null,"review_state":"PENDING","needs_review":true,"must_disambiguate":false,"basis_changed":false,"version_search_status":"NOT_APPLICABLE","reason_codes":[],"recommended_actions":["核对并更正错误字段：booktitle"],"tags":["MISSING_OPTIONAL","FIELD_ERROR","NEEDS_REVIEW"],"versions":[{"version_id":"acl:2023.findings-emnlp.214","work_id":"work:run_6688c2737cab:5","version_type":"CONFERENCE_FORMAL","label":"ACL Anthology 2023 (2023.findings-emnlp.214 · Findings)","title":"Extractive Summarization via ChatGPT for Faithful Summary Generation","normalized_title":"extractive summarization via chatgpt for faithful summary generation","authors":[{"raw":"Zhang, Haopeng","family":"Zhang","given":"Haopeng","normalized_full":"haopeng zhang","initials":"h","is_institution":false,"is_others":false},{"raw":"Liu, Xiao","family":"Liu","given":"Xiao","normalized_full":"xiao liu","initials":"x","is_institution":false,"is_others":false},{"raw":"Zhang, Jiawei","family":"Zhang","given":"Jiawei","normalized_full":"jiawei zhang","initials":"j","is_institution":false,"is_others":false}],"year":2023,"date_type":"print","date_raw":"2023","date_precision":"year","venue":"Findings of the Association for Computational Linguistics: EMNLP 2023","track":"Findings","volume":null,"number":null,"pages":"3270-3278","article_number":null,"publisher":"Association for Computational Linguistics","doi":"10.18653/v1/2023.findings-emnlp.214","arxiv_id":null,"arxiv_version":null,"acl_id":"2023.findings-emnlp.214","dblp_key":null,"openreview_id":null,"journal_ref":null,"canonical_url":"https://aclanthology.org/2023.findings-emnlp.214/","score":0.969313909774436,"match_track":"TITLE_PATH","source_role":"DIRECT","evidence_ids":["ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214"]}],"version_links":[],"fields":[{"field":"title","raw":"Extractive Summarization via ChatGPT for Faithful Summary Generation","normalized":"Extractive Summarization via ChatGPT for Faithful Summary Generation","reference_value":"Extractive Summarization via ChatGPT for Faithful Summary Generation","preferred_value":"Extractive Summarization via ChatGPT for Faithful Summary Generation","status":"MATCH","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214"],"reason":"标题完全匹配。","suggestion":null},{"field":"author","raw":"Zhang, Haopeng and Liu, Xiao and Zhang, Jiawei","normalized":"Zhang, Haopeng and Liu, Xiao and Zhang, Jiawei","reference_value":"Zhang, Haopeng and Liu, Xiao and Zhang, Jiawei","preferred_value":"Zhang, Haopeng and Liu, Xiao and Zhang, Jiawei","status":"MATCH","severity":"NONE","author_diffs":[{"position":1,"input_author":"Zhang, Haopeng","reference_author":"Zhang, Haopeng","diff_kind":"MATCH"},{"position":2,"input_author":"Liu, Xiao","reference_author":"Liu, Xiao","diff_kind":"MATCH"},{"position":3,"input_author":"Zhang, Jiawei","reference_author":"Zhang, Jiawei","diff_kind":"MATCH"}],"evidence_ids":["ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214"],"reason":"完整有序作者序列完全一致。","suggestion":null},{"field":"year","raw":"2023","normalized":"2023","reference_value":"2023","preferred_value":"2023","status":"MATCH","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214"],"reason":"出版/提交年份与所引版本证据一致。","suggestion":null},{"field":"booktitle","raw":"Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing","normalized":"Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing","reference_value":"Findings of the Association for Computational Linguistics: EMNLP 2023","preferred_value":"Findings of the Association for Computational Linguistics: EMNLP 2023","status":"INCORRECT","severity":"ERROR","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214"],"reason":"出版容器/Track 错误：输入写为 `Main` (Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing)，官方出版记录实际为 `Findings` (Findings of the Association for Computational Linguistics: EMNLP 2023)。","suggestion":"Findings of the Association for Computational Linguistics: EMNLP 2023"},{"field":"doi","raw":null,"normalized":null,"reference_value":"10.18653/v1/2023.findings-emnlp.214","preferred_value":"10.18653/v1/2023.findings-emnlp.214","status":"MISSING_OPTIONAL","severity":"INFO","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214"],"reason":"已核实版本存在可选字段 `doi`，建议补充。","suggestion":"10.18653/v1/2023.findings-emnlp.214"},{"field":"pages","raw":"3270--3278","normalized":"3270-3278","reference_value":"3270-3278","preferred_value":"3270-3278","status":"MATCH","severity":"NONE","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214"],"reason":"页码/文章号与出版记录一致。","suggestion":null},{"field":"publisher","raw":null,"normalized":null,"reference_value":"Association for Computational Linguistics","preferred_value":"Association for Computational Linguistics","status":"MISSING_OPTIONAL","severity":"INFO","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214"],"reason":"已核实版本存在可选字段 `publisher`，建议补充。","suggestion":"Association for Computational Linguistics"},{"field":"url","raw":null,"normalized":null,"reference_value":"https://aclanthology.org/2023.findings-emnlp.214/","preferred_value":"https://aclanthology.org/2023.findings-emnlp.214/","status":"MISSING_OPTIONAL","severity":"INFO","author_diffs":[],"evidence_ids":["ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214"],"reason":"已核实版本存在可选字段 `url`，建议补充。","suggestion":"https://aclanthology.org/2023.findings-emnlp.214/"}],"conflicts":[],"evidence":[{"evidence_id":"ev:run_6688c2737cab:5:acl:2023.findings-emnlp.214","provider":"acl","source_role":"DIRECT","record_id":"2023.findings-emnlp.214","record_url":"https://aclanthology.org/2023.findings-emnlp.214/","url_label":"PAPER_PAGE","retrieved_at":"2026-12-23T11:47:27.766897+00:00","link_state":"ID_DERIVED","observed_fields":{"author":"Zhang, Haopeng and Liu, Xiao and Zhang, Jiawei","booktitle":"Findings of the Association for Computational Linguistics: EMNLP 2023","doi":"10.18653/v1/2023.findings-emnlp.214","pages":"3270-3278","publisher":"Association for Computational Linguistics","title":"Extractive Summarization via ChatGPT for Faithful Summary Generation","track":"Findings","year":"2023"},"origin_upstream":"acl_anthology","snapshot_hash":"853123d7791149fb","from_cache":false}],"attempts":[{"attempt_id":"ce36a353-1ceb-4ddb-910b-c762430bdcff","entry_id":"run_6688c2737cab:5","stage":"R2_TITLE","round":1,"provider":"acl_local","operation":"search_title","sanitized_query":"Extractive Summarization via ChatGPT for Faithful Summary Generation","status":"OK","http_status":null,"candidates_count":1,"from_cache":false,"elapsed_ms":0,"error_detail":null,"attempted_at":"2026-12-23T11:47:27.766921+00:00"}]}],"duplicate_groups":[{"group_id":"run_6688c2737cab:dupver:1","group_kind":"DUPLICATE_VERSION","basis":"已确认指向同一出版版本 `acl:2020.acl-main.703`（涉及 2 条，可减少 1 条）","recommended_keep_entry_id":"run_6688c2737cab:3","members":[{"entry_id":"run_6688c2737cab:3","ordinal":3,"bibkey":"lewis2020bart_primary","title":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","role":"RECOMMENDED_KEEP"},{"entry_id":"run_6688c2737cab:4","ordinal":4,"bibkey":"lewis2020bart_truncated_dup","title":"BART: Denoising Sequence-to-Sequence Pre-training for Natural Language Generation, Translation, and Comprehension","role":"DUPLICATE"}],"field_diffs":{"author":["Lewis, Mike and Liu, Yinhan and Goyal, Naman and Ghazvininejad, Marjan and Mohamed, Abdelrahman and Levy, Omer and Stoyanov, Veselin and Zettlemoyer, Luke","Lewis, Mike and others"],"booktitle":["Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics","ACL"],"pages":["7871-7880","—"]},"review_state":"PENDING"}],"decisions":[]}</script>
+<script>
+function filterEntries() {
+  var q = (document.getElementById('qInput')?.value || '').toLowerCase();
+  var st = document.getElementById('stSelect')?.value || '';
+  var cards = document.querySelectorAll('#entriesContainer .entry-card');
+  for (var i = 0; i < cards.length; i++) {
+    var c = cards[i];
+    var matchSt = !st || (c.getAttribute('data-status') || '').toUpperCase() === st.replace('_','').toUpperCase() || c.innerHTML.indexOf('badge-' + st) !== -1;
+    var matchQ = !q || c.textContent.toLowerCase().indexOf(q) !== -1;
+    c.style.display = (matchSt && matchQ) ? '' : 'none';
+  }
+}
+</script>
+</body>
+</html>
