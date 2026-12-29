@@ -2652,6 +2652,463 @@ async fn test_v40_eprint_biblatex_arxiv_journal_web_search_and_clean_summary_pdf
     );
 }
 
+#[tokio::test]
+async fn v060_pnas_venue_cleaning_anti_hallucination_and_stage3_errata_suite() {
+    use bibtrace_core::{ApplyErrataRequest, ExportBibRequest};
+
+    let dir = temp_test_dir("v060_errata");
+    let mock = MockProviderTransport::new();
+    let engine = BibTraceEngine::with_paths(
+        &dir.join("bibtrace.sqlite3"),
+        &dir.join("acl.sqlite3"),
+    )
+    .unwrap()
+    .with_mock_transport(mock.clone());
+    engine
+        .storage
+        .save_llm_settings(&SaveLlmSettingsRequest {
+            enabled_by_default: true,
+            base_url: "https://api.deepseek.com/v1".into(),
+            model: "deepseek-chat".into(),
+            api_key: Some("sk-test-v060".into()),
+            clear_api_key: false,
+        })
+        .unwrap();
+
+    // 1. PNAS (`Proc. Natl. Acad. Sci.`) vs PubMed/EuropePMC `"Proceedings of the National Academy of Sciences of the United States of America"`
+    let pnas_clean = bibtrace_core::normalize::sanitize_canonical_venue_name(
+        "Proceedings of the National Academy of Sciences of the United States of America",
+    );
+    assert_eq!(pnas_clean, "Proceedings of the National Academy of Sciences");
+    let pnas_pair = make_mock_candidate(
+        "crossref",
+        SourceRole::Registry,
+        "doi:10.1073/pnas.2012345118",
+        "JOURNAL_FORMAL",
+        "PNAS 2021",
+        "Emergent dynamics in biological neural networks",
+        "Smith, John and Doe, Alice",
+        2021,
+        "Proceedings of the National Academy of Sciences of the United States of America",
+        Some("Journal"),
+        Some("e2012345118"),
+        None,
+        Some("10.1073/pnas.2012345118"),
+        None,
+        None,
+        None,
+        "https://doi.org/10.1073/pnas.2012345118",
+        "ev_pnas_1",
+        "TITLE_PATH",
+    );
+    mock.register(
+        "crossref",
+        "search_title",
+        "Emergent dynamics in biological neural networks",
+        ok_outcome(
+            "crossref",
+            "search_title",
+            "Emergent dynamics in biological neural networks",
+            vec![pnas_pair],
+        ),
+    );
+
+    // 2. Entry with genuine wrong pages (`10--20` vs `101--112`) + valid `PNAS` acronym, AND a hallucinating LLM tries to excuse `pages` as EQUIVALENT -> MUST BE VETOED!
+    let err_pair = make_mock_candidate(
+        "crossref",
+        SourceRole::Registry,
+        "doi:10.1073/pnas.1900001116",
+        "JOURNAL_FORMAL",
+        "PNAS 2019",
+        "Graph representations of molecular folding",
+        "Chen, Wei and Miller, Sarah",
+        2019,
+        "Proceedings of the National Academy of Sciences",
+        Some("Journal"),
+        Some("101-112"),
+        None,
+        Some("10.1073/pnas.1900001116"),
+        None,
+        None,
+        None,
+        "https://doi.org/10.1073/pnas.1900001116",
+        "ev_pnas_2",
+        "TITLE_PATH",
+    );
+    mock.register(
+        "crossref",
+        "search_title",
+        "Graph representations of molecular folding",
+        ok_outcome(
+            "crossref",
+            "search_title",
+            "Graph representations of molecular folding",
+            vec![err_pair],
+        ),
+    );
+    mock.register(
+        "llm_assist",
+        "adjudicate_entry",
+        "Graph representations of molecular folding",
+        ProviderCallOutcome {
+            provider: "llm_assist".into(),
+            operation: "adjudicate_entry".into(),
+            sanitized_query: "Graph representations of molecular folding".into(),
+            status: ProviderAttemptStatus::Ok,
+            http_status: Some(200),
+            candidates: vec![],
+            evidence: vec![],
+            from_cache: false,
+            elapsed_ms: 5,
+            error_detail: Some(
+                r#"{"decision":"MATCHED","matched_version_id":"doi:10.1073/pnas.1900001116","formal_version_id":"doi:10.1073/pnas.1900001116","field_reviews":[{"field":"pages","verdict":"ERROR","reason_zh":"原记录起止页码 10--20 与官方核实页码 101--112 不符"}],"summary_zh":"确认页码有误"}"#
+                    .into(),
+            ),
+        },
+    );
+
+    // 3. Preprint upgradable to CVPR 2024 formal edition (`FORMAL_UPGRADE`)
+    let ax_pair = make_mock_candidate(
+        "arxiv",
+        SourceRole::Direct,
+        "arxiv:2311.09999",
+        "PREPRINT",
+        "arXiv 2023",
+        "Structured Neural Radiance Fields for Urban Scenes",
+        "Zhao, Lin and Park, Min",
+        2023,
+        "arXiv",
+        None,
+        None,
+        None,
+        None,
+        Some("2311.09999"),
+        None,
+        None,
+        "https://arxiv.org/abs/2311.09999",
+        "ev_ax_1",
+        "ID_PATH",
+    );
+    let cvpr_pair = make_mock_candidate(
+        "crossref",
+        SourceRole::Registry,
+        "doi:10.1109/cvpr52733.2024.00123",
+        "CONFERENCE_FORMAL",
+        "CVPR 2024",
+        "Structured Neural Radiance Fields for Urban Scenes",
+        "Zhao, Lin and Park, Min",
+        2024,
+        "2024 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)",
+        Some("Main"),
+        Some("1230-1239"),
+        None,
+        Some("10.1109/cvpr52733.2024.00123"),
+        None,
+        None,
+        None,
+        "https://doi.org/10.1109/cvpr52733.2024.00123",
+        "ev_cvpr_1",
+        "VERSION_CHASE",
+    );
+    mock.register(
+        "arxiv",
+        "lookup_id",
+        "2311.09999",
+        ok_outcome("arxiv", "lookup_id", "2311.09999", vec![ax_pair]),
+    );
+    mock.register(
+        "crossref",
+        "search_title",
+        "Structured Neural Radiance Fields for Urban Scenes",
+        ok_outcome(
+            "crossref",
+            "search_title",
+            "Structured Neural Radiance Fields for Urban Scenes",
+            vec![cvpr_pair],
+        ),
+    );
+
+    // 4. Duplicate citation pair pointing to the same paper (`DUPLICATE`) + MEDLINE `"Science (New York, N.Y.)"`
+    let dup_pair = make_mock_candidate(
+        "crossref",
+        SourceRole::Registry,
+        "doi:10.1126/science.abc1234",
+        "JOURNAL_FORMAL",
+        "Science 2022",
+        "Quantum Simulation of Lattice Gauge Theories",
+        "Brown, Robert and Lee, Hannah",
+        2022,
+        "Science (New York, N.Y.)",
+        Some("Journal"),
+        Some("450-455"),
+        None,
+        Some("10.1126/science.abc1234"),
+        None,
+        None,
+        None,
+        "https://doi.org/10.1126/science.abc1234",
+        "ev_sci_1",
+        "ID_PATH",
+    );
+    mock.register(
+        "crossref",
+        "lookup_id",
+        "10.1126/science.abc1234",
+        ok_outcome(
+            "crossref",
+            "lookup_id",
+            "10.1126/science.abc1234",
+            vec![dup_pair],
+        ),
+    );
+
+    let bib_input = r#"% Top comment header preserved verbatim
+@string{PNAS_SHORT = "PNAS"}
+
+@article{smith2021pnas,
+  title = {Emergent dynamics in biological neural networks},
+  author = {Smith, John and Doe, Alice},
+  journal = {Proc. Natl. Acad. Sci.},
+  year = {2021}
+}
+
+@article{chen2019folding,
+  title = {Graph representations of molecular folding},
+  author = {Chen, Wei and Miller, Sarah},
+  journal = {PNAS},
+  pages = {10--20},
+  year = {2019}
+}
+
+@article{zhao2023urban,
+  title = {Structured Neural Radiance Fields for Urban Scenes},
+  author = {Zhao, Lin and Park, Min},
+  journal = {arXiv preprint arXiv:2311.09999},
+  year = {2023}
+}
+
+@article{brown2022quantum_a,
+  title = {Quantum Simulation of Lattice Gauge Theories},
+  author = {Brown, Robert and Lee, Hannah},
+  journal = {Science},
+  doi = {10.1126/science.abc1234},
+  pages = {450--455},
+  year = {2022}
+}
+
+@article{brown2022quantum_dup,
+  title = {Quantum Simulation of Lattice Gauge Theories},
+  author = {Brown, Robert and Lee, Hannah},
+  journal = {Science},
+  doi = {10.1126/science.abc1234},
+  year = {2022}
+}
+
+@article{internal2020unindexed,
+  title = {Internal Departmental Technical Memo on Sensor Calibration},
+  author = {Wang, Hao},
+  journal = {Internal Notes},
+  year = {2020}
+}
+"#;
+
+    let ov = engine
+        .import_bib_bytes(
+            "v060_errata_test.bib",
+            None,
+            bib_input.as_bytes(),
+            None,
+            "zh-CN",
+            false,
+            None,
+        )
+        .unwrap();
+
+    let done = engine
+        .execute_run(StartRunRequest {
+            run_id: ov.run_id.clone(),
+            requested_sources: vec!["crossref".into(), "arxiv".into()],
+            fallback_policy: "custom".into(),
+            use_historical_cache: false,
+            concurrency: Some(4),
+            required_fields: Some(vec![
+                "title".into(),
+                "author".into(),
+                "year".into(),
+                "venue".into(),
+            ]),
+            enable_llm_assist: true,
+        })
+        .await
+        .unwrap();
+
+    let entries = engine.list_entries(&ov.run_id).unwrap();
+    assert_eq!(entries.len(), 6);
+
+    // #1: `Proc. Natl. Acad. Sci.` matched cleanly against cleaned PNAS title -> PASS!
+    assert_eq!(entries[0].eval_bucket, EvaluationBucket::Pass);
+
+    // #2: `PNAS` passed as Equivalent, while wrong `pages = {10--20}` was NOT whitewashed by hallucinating LLM!
+    assert_eq!(entries[1].eval_bucket, EvaluationBucket::FieldIssue);
+    assert_eq!(entries[1].incorrect_fields, vec!["pages".to_string()]);
+    assert!(!entries[1].incorrect_fields.contains(&"journal".to_string()));
+
+    // #3: Separated cleanly into `FORMAL_UPGRADE` (not lumped with duplicates!)
+    assert_eq!(entries[2].eval_bucket, EvaluationBucket::FormalUpgrade);
+
+    // #4 & #5: Separated cleanly into `DUPLICATE`!
+    assert_eq!(entries[3].eval_bucket, EvaluationBucket::Duplicate);
+    assert_eq!(entries[4].eval_bucket, EvaluationBucket::Duplicate);
+
+    // #6: Unindexed memo -> `NOT_FOUND`
+    assert_eq!(entries[5].eval_bucket, EvaluationBucket::NotFound);
+
+    // Execute Stage-3 Interactive Errata Operations:
+    // A) Entry #2 (`chen2019folding`): accept official `pages` fix while keeping `journal = {PNAS}` untouched!
+    let r2 = engine
+        .apply_errata(ApplyErrataRequest {
+            run_id: ov.run_id.clone(),
+            expected_revision: done.revision,
+            target_type: "ENTRY".into(),
+            target_id: entries[1].entry_id.clone(),
+            mode: "APPLY_FIELDS".into(),
+            accepted_fields: vec!["pages".into()],
+            target_version_id: None,
+            keep_entry_id: None,
+            custom_bibtex: None,
+            note: Some("按官网更正页码".into()),
+        })
+        .unwrap();
+
+    // B) Entry #3 (`zhao2023urban`): upgrade preprint to CVPR 2024 formal edition while preserving BibKey `zhao2023urban`!
+    let r3 = engine
+        .apply_errata(ApplyErrataRequest {
+            run_id: ov.run_id.clone(),
+            expected_revision: r2.revision,
+            target_type: "ENTRY".into(),
+            target_id: entries[2].entry_id.clone(),
+            mode: "UPGRADE_FORMAL".into(),
+            accepted_fields: vec![],
+            target_version_id: Some("doi:10.1109/cvpr52733.2024.00123".into()),
+            keep_entry_id: None,
+            custom_bibtex: None,
+            note: None,
+        })
+        .unwrap();
+
+    // C) Duplicate group (`brown2022quantum_a` + `brown2022quantum_dup`): merge keeping `brown2022quantum_a`!
+    let dup_groups = engine.list_duplicate_groups(&ov.run_id).unwrap();
+    let target_grp = dup_groups
+        .iter()
+        .find(|g| g.members.iter().any(|m| m.bibkey == "brown2022quantum_dup"))
+        .expect("Duplicate group must exist");
+    let r4 = engine
+        .apply_errata(ApplyErrataRequest {
+            run_id: ov.run_id.clone(),
+            expected_revision: r3.revision,
+            target_type: "DUPLICATE_GROUP".into(),
+            target_id: target_grp.group_id.clone(),
+            mode: "MERGE_GROUP".into(),
+            accepted_fields: vec![],
+            target_version_id: None,
+            keep_entry_id: Some(entries[3].entry_id.clone()),
+            custom_bibtex: None,
+            note: None,
+        })
+        .unwrap();
+
+    // D) Entry #6 (`internal2020unindexed`): confirm delete from exported `.bib`!
+    let r5 = engine
+        .apply_errata(ApplyErrataRequest {
+            run_id: ov.run_id.clone(),
+            expected_revision: r4.revision,
+            target_type: "ENTRY".into(),
+            target_id: entries[5].entry_id.clone(),
+            mode: "DELETE_ENTRY".into(),
+            accepted_fields: vec![],
+            target_version_id: None,
+            keep_entry_id: None,
+            custom_bibtex: None,
+            note: None,
+        })
+        .unwrap();
+
+    // E) Entry #1 (`smith2021pnas`): test direct manual LaTeX override priority!
+    let custom_latex = "@article{smith2021pnas,\n  title = {{Emergent} dynamics in biological neural networks},\n  author = {Smith, John and Doe, Alice},\n  journal = {Proc. Natl. Acad. Sci.},\n  year = {2021},\n  note = {Manually polished in Stage 3}\n}";
+    let r6 = engine
+        .apply_errata(ApplyErrataRequest {
+            run_id: ov.run_id.clone(),
+            expected_revision: r5.revision,
+            target_type: "ENTRY".into(),
+            target_id: entries[0].entry_id.clone(),
+            mode: "MANUAL_BIBTEX".into(),
+            accepted_fields: vec![],
+            target_version_id: None,
+            keep_entry_id: None,
+            custom_bibtex: Some(custom_latex.into()),
+            note: None,
+        })
+        .unwrap();
+
+    // Export Document 1: Corrected `.bib`
+    let out_bib_path = dir.join("v060_corrected.bib");
+    let corrected_bib = engine
+        .export_corrected_bib(&ExportBibRequest {
+            run_id: ov.run_id.clone(),
+            target_path: out_bib_path.clone(),
+        })
+        .unwrap();
+
+    assert!(corrected_bib.contains("% Top comment header preserved verbatim"));
+    assert!(corrected_bib.contains("@string{PNAS_SHORT = \"PNAS\"}"));
+    assert!(corrected_bib.contains("note = {Manually polished in Stage 3}"));
+    assert!(corrected_bib.contains("journal = {PNAS}"), "Valid PNAS acronym kept untouched!");
+    assert!(corrected_bib.contains("pages = {101--112}"), "Official pages applied!");
+    assert!(
+        corrected_bib.contains("@inproceedings{zhao2023urban,"),
+        "Preprint upgraded to @inproceedings preserving original BibKey!"
+    );
+    assert!(corrected_bib.contains("10.1109/cvpr52733.2024.00123"));
+    assert!(corrected_bib.contains("@article{brown2022quantum_a,"));
+    assert!(
+        !corrected_bib.contains("brown2022quantum_dup"),
+        "Merged redundant duplicate removed cleanly!"
+    );
+    assert!(
+        !corrected_bib.contains("internal2020unindexed"),
+        "Deleted unfound entry removed cleanly!"
+    );
+
+    // Export Document 2: Statistical Summary & Errata Process Report (HTML & PDF)
+    let out_html_path = dir.join("v060_report.html");
+    let out_pdf_path = dir.join("v060_report.pdf");
+    engine
+        .export_report(&ExportReportRequest {
+            run_id: ov.run_id.clone(),
+            revision: Some(r6.revision),
+            format: "HTML".into(),
+            target_path: out_html_path.clone(),
+            filter_entry_ids: None,
+            filter_description: None,
+            language: Some("zh-CN".into()),
+        })
+        .unwrap();
+    engine
+        .export_report(&ExportReportRequest {
+            run_id: ov.run_id.clone(),
+            revision: Some(r6.revision),
+            format: "PDF".into(),
+            target_path: out_pdf_path.clone(),
+            filter_entry_ids: None,
+            filter_description: None,
+            language: Some("zh-CN".into()),
+        })
+        .unwrap();
+    assert!(out_pdf_path.exists());
+    let pdf_doc = Document::load(&out_pdf_path).expect("Statistical PDF report must be valid");
+    assert!(!pdf_doc.get_pages().is_empty());
+}
+
 
 
 

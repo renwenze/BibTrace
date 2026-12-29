@@ -6,8 +6,9 @@ use crate::models::{
 use crate::normalize::{
     author_sequence_f1, canonical_title_for_match, collapse_ws,
     is_pod_or_facsimile_reprint_publisher, normalize_doi_str, normalize_pages,
-    parse_bibtex_authors, strip_book_series_descriptors, strip_latex,
-    strip_publisher_inline_tags, surnames_equivalent, title_similarity,
+    parse_bibtex_authors, sanitize_canonical_venue_name, sanitize_scholarly_search_query,
+    strip_book_series_descriptors, strip_latex, strip_publisher_inline_tags, surnames_equivalent,
+    title_similarity,
 };
 use crate::providers::{
     extract_arxiv_from_doi, infer_venue_track, is_preprint_doi, is_preprint_venue_name,
@@ -461,6 +462,97 @@ impl OnlineProviders {
         }
     }
 
+    /// Official DOI Foundation Content Negotiation (`https://doi.org/<doi>` with `Accept: application/vnd.citationstyles.csl+json`),
+    /// resolving DOIs across ALL global registration agencies (Crossref, DataCite, JaLC, mEDRA, ISTIC, KISTI, OP).
+    pub async fn doi_org_lookup_csl(
+        &self,
+        entry_id: &str,
+        doi: &str,
+        use_cache: bool,
+    ) -> ProviderCallOutcome {
+        let started = Instant::now();
+        let clean_doi = normalize_doi_str(doi).unwrap_or_else(|| doi.trim().to_lowercase());
+        let cache_key = format!("doi_org:{}:csl:{}", ADAPTER_VERSION, clean_doi);
+
+        if use_cache {
+            if let Ok(Some((cached_json, _))) = self.storage.get_cached_payload(&cache_key, "doi_org") {
+                if let Ok((cands, evs)) = parse_csl_single_json(entry_id, &clean_doi, &cached_json, "ID_PATH", true) {
+                    return ProviderCallOutcome {
+                        provider: "doi_org".to_string(),
+                        operation: "lookup_id".to_string(),
+                        sanitized_query: clean_doi,
+                        status: if cands.is_empty() {
+                            ProviderAttemptStatus::NoMatch
+                        } else {
+                            ProviderAttemptStatus::Ok
+                        },
+                        http_status: Some(200),
+                        candidates: cands,
+                        evidence: evs,
+                        from_cache: true,
+                        elapsed_ms: started.elapsed().as_millis() as u64,
+                        error_detail: None,
+                    };
+                }
+            }
+        }
+
+        let url = format!("https://doi.org/{}", urlencoding_encode(&clean_doi));
+        let headers = [(
+            "Accept",
+            "application/vnd.citationstyles.csl+json".to_string(),
+        )];
+
+        match self.send_with_retry("doi_org", &url, &headers).await {
+            Ok((code, body)) => match parse_csl_single_json(entry_id, &clean_doi, &body, "ID_PATH", false) {
+                Ok((cands, evs)) => {
+                    let (cat, ttl) = if cands.is_empty() { ("NO_MATCH", 6) } else { ("SUCCESS", 168) };
+                    let _ = self.storage.put_cached_payload(&cache_key, "doi_org", ADAPTER_VERSION, cat, &body, ttl);
+                    ProviderCallOutcome {
+                        provider: "doi_org".to_string(),
+                        operation: "lookup_id".to_string(),
+                        sanitized_query: clean_doi,
+                        status: if cands.is_empty() {
+                            ProviderAttemptStatus::NoMatch
+                        } else {
+                            ProviderAttemptStatus::Ok
+                        },
+                        http_status: Some(code),
+                        candidates: cands,
+                        evidence: evs,
+                        from_cache: false,
+                        elapsed_ms: started.elapsed().as_millis() as u64,
+                        error_detail: None,
+                    }
+                }
+                Err(e) => ProviderCallOutcome {
+                    provider: "doi_org".to_string(),
+                    operation: "lookup_id".to_string(),
+                    sanitized_query: clean_doi,
+                    status: ProviderAttemptStatus::InvalidResponse,
+                    http_status: Some(code),
+                    candidates: Vec::new(),
+                    evidence: Vec::new(),
+                    from_cache: false,
+                    elapsed_ms: started.elapsed().as_millis() as u64,
+                    error_detail: Some(e.to_string()),
+                },
+            },
+            Err((st, code, msg)) => ProviderCallOutcome {
+                provider: "doi_org".to_string(),
+                operation: "lookup_id".to_string(),
+                sanitized_query: clean_doi,
+                status: st,
+                http_status: code,
+                candidates: Vec::new(),
+                evidence: Vec::new(),
+                from_cache: false,
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                error_detail: Some(msg),
+            },
+        }
+    }
+
     pub async fn crossref_search_title(
         &self,
         entry_id: &str,
@@ -500,9 +592,11 @@ impl OnlineProviders {
             }
         }
 
+        let clean_q = sanitize_scholarly_search_query(query);
+        let effective_q = if clean_q.len() >= 4 { clean_q.as_str() } else { query };
         let mut url = format!(
-            "https://api.crossref.org/works?query.bibliographic={}&rows=5",
-            urlencoding_encode(query)
+            "https://api.crossref.org/works?query.bibliographic={}&rows=10",
+            urlencoding_encode(effective_q)
         );
         if let Ok(Some(mailto)) = self.storage.get_crossref_mailto() {
             url.push_str(&format!("&mailto={}", urlencoding_encode(&mailto)));
@@ -1145,10 +1239,15 @@ impl OnlineProviders {
         let epmc_q = if is_doi_lookup {
             format!("DOI:\"{}\"", query.replace('"', ""))
         } else {
-            format!("TITLE:\"{}\"", query.replace('"', " "))
+            let clean_q = sanitize_scholarly_search_query(query);
+            if clean_q.len() >= 4 {
+                format!("TITLE:({})", clean_q)
+            } else {
+                format!("TITLE:\"{}\"", query.replace('"', " "))
+            }
         };
         let url = format!(
-            "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query={}&resultType=core&pageSize=5&format=json",
+            "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query={}&resultType=core&pageSize=8&format=json",
             urlencoding_encode(&epmc_q)
         );
 
@@ -1324,9 +1423,11 @@ impl OnlineProviders {
             }
         }
 
+        let clean_q = sanitize_scholarly_search_query(query);
+        let effective_q = if clean_q.len() >= 4 { clean_q.as_str() } else { query };
         let url = format!(
-            "https://dblp.org/search/publ/api?q={}&format=json&h=5",
-            urlencoding_encode(query)
+            "https://dblp.org/search/publ/api?q={}&format=json&h=8",
+            urlencoding_encode(effective_q)
         );
 
         match self.send_with_retry("dblp", &url, &[]).await {
@@ -1515,9 +1616,14 @@ impl OnlineProviders {
             }
         }
 
-        let search_q = format!("ti:\"{}\"", query_title.replace('"', ""));
+        let clean_q = sanitize_scholarly_search_query(query_title);
+        let search_q = if clean_q.len() >= 4 {
+            format!("ti:\"{}\"", clean_q)
+        } else {
+            format!("ti:\"{}\"", query_title.replace('"', ""))
+        };
         let url = format!(
-            "https://export.arxiv.org/api/query?search_query={}&max_results=3",
+            "https://export.arxiv.org/api/query?search_query={}&max_results=5",
             urlencoding_encode(&search_q)
         );
 
@@ -1617,9 +1723,11 @@ impl OnlineProviders {
                 urlencoding_encode(query)
             )
         } else {
+            let clean_q = sanitize_scholarly_search_query(query);
+            let effective_q = if clean_q.len() >= 4 { clean_q.as_str() } else { query };
             format!(
-                "https://api.openalex.org/works?search={}&per-page=5",
-                urlencoding_encode(query)
+                "https://api.openalex.org/works?search={}&per-page=8",
+                urlencoding_encode(effective_q)
             )
         };
 
@@ -1945,6 +2053,47 @@ fn parse_crossref_single_json(
     }
 }
 
+fn is_umbrella_book_series_title(s: &str) -> bool {
+    let l = s.trim().to_ascii_lowercase();
+    l.starts_with("lecture notes in ")
+        || l.starts_with("springer proceedings in ")
+        || l.starts_with("springer series in ")
+        || l.starts_with("springer tracts in ")
+        || l.starts_with("communications in computer and information science")
+        || l.starts_with("advances in intelligent systems and computing")
+        || l.starts_with("ifip advances in information and communication technology")
+        || l.starts_with("studies in systems, decision and control")
+        || l.starts_with("studies in computational intelligence")
+        || l.starts_with("studies in fuzziness")
+        || l.starts_with("emergence, complexity and computation")
+        || l.starts_with("progress in marine science and technology")
+        || l.ends_with(" ebooks")
+        || l.ends_with(" ebook")
+}
+
+/// Selects the most specific conference/book/journal title from Crossref/CSL `container-title`
+/// (which often lists both an umbrella series like `"Springer Proceedings in Physics"` or
+/// `"Lecture Notes in Computer Science"` AND the specific volume `"Traffic and Granular Flow 2019"`).
+fn pick_specific_container_title(node: Option<&Value>) -> Option<String> {
+    let node = node?;
+    if let Some(s) = node.as_str() {
+        let clean = sanitize_canonical_venue_name(s);
+        return if clean.is_empty() { None } else { Some(clean) };
+    }
+    let arr = node.as_array()?;
+    let cleaned: Vec<String> = arr
+        .iter()
+        .filter_map(|v| v.as_str())
+        .map(sanitize_canonical_venue_name)
+        .filter(|s| !s.is_empty())
+        .collect();
+    cleaned
+        .iter()
+        .find(|s| !is_umbrella_book_series_title(s))
+        .cloned()
+        .or_else(|| cleaned.into_iter().next())
+}
+
 fn parse_crossref_list_json(
     entry_id: &str,
     body: &str,
@@ -2084,17 +2233,21 @@ fn crossref_item_to_candidate(
     let isbn = item
         .get("ISBN")
         .and_then(|i| i.as_array())
-        .and_then(|a| a.first())
-        .and_then(|s| s.as_str())
-        .map(|s| s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>())
+        .map(|arr| {
+            let mut list = Vec::new();
+            for v in arr {
+                if let Some(s) = v.as_str() {
+                    let clean: String = s.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+                    if !clean.is_empty() && !list.contains(&clean) {
+                        list.push(clean);
+                    }
+                }
+            }
+            list.join(",")
+        })
         .filter(|s| !s.is_empty());
 
-    let venue = item
-        .get("container-title")
-        .and_then(|c| c.as_array())
-        .and_then(|a| a.first())
-        .and_then(|s| s.as_str())
-        .map(|s| collapse_ws(&strip_publisher_inline_tags(s)));
+    let venue = pick_specific_container_title(item.get("container-title"));
 
     let (year, alt_years, date_type, date_raw, date_precision) = extract_crossref_date(item);
     let pages = item.get("page").and_then(|s| s.as_str()).map(normalize_pages);
@@ -2296,6 +2449,192 @@ fn crossref_item_to_candidate(
     };
 
     Some((cand, ev))
+}
+
+fn parse_csl_single_json(
+    entry_id: &str,
+    fallback_doi: &str,
+    body: &str,
+    match_track: &str,
+    from_cache: bool,
+) -> Result<(Vec<CandidateVersion>, Vec<EvidenceRecord>)> {
+    let item: Value = serde_json::from_str(body)?;
+    let raw_title = item
+        .get("title")
+        .and_then(|t| {
+            t.as_str()
+                .map(|s| s.to_string())
+                .or_else(|| t.as_array()?.first()?.as_str().map(|s| s.to_string()))
+        })
+        .unwrap_or_default();
+    let title = collapse_ws(&strip_publisher_inline_tags(&raw_title));
+    if title.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+
+    let doi = item
+        .get("DOI")
+        .and_then(|s| s.as_str())
+        .and_then(normalize_doi_str)
+        .or_else(|| normalize_doi_str(fallback_doi));
+
+    let csl_type = item.get("type").and_then(|s| s.as_str()).unwrap_or("article-journal");
+    let venue = pick_specific_container_title(item.get("container-title"));
+
+    let year = item
+        .pointer("/issued/date-parts/0/0")
+        .or_else(|| item.pointer("/published/date-parts/0/0"))
+        .or_else(|| item.pointer("/published-print/date-parts/0/0"))
+        .or_else(|| item.pointer("/published-online/date-parts/0/0"))
+        .and_then(|y| y.as_i64().map(|n| n as i32));
+
+    let mut authors = Vec::new();
+    let mut author_strs = Vec::new();
+    if let Some(arr) = item.get("author").and_then(|a| a.as_array()) {
+        for au in arr {
+            let fam = au.get("family").and_then(|s| s.as_str()).unwrap_or("").trim();
+            let giv = au.get("given").and_then(|s| s.as_str()).unwrap_or("").trim();
+            let lit = au.get("literal").and_then(|s| s.as_str()).unwrap_or("").trim();
+            let raw = if !fam.is_empty() {
+                if giv.is_empty() {
+                    fam.to_string()
+                } else {
+                    format!("{}, {}", fam, giv)
+                }
+            } else {
+                lit.to_string()
+            };
+            if !raw.is_empty() {
+                author_strs.push(raw.clone());
+                authors.extend(parse_bibtex_authors(&raw));
+            }
+        }
+    }
+
+    let volume = item.get("volume").and_then(|s| s.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let number = item.get("issue").and_then(|s| s.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let pages = item.get("page").and_then(|s| s.as_str()).map(normalize_pages).filter(|s| !s.is_empty());
+    let publisher = item.get("publisher").and_then(|s| s.as_str()).map(collapse_ws).filter(|s| !s.is_empty());
+
+    let record_id = doi.clone().unwrap_or_else(|| fallback_doi.to_string());
+    let record_url = Some(format!("https://doi.org/{}", record_id));
+
+    let is_prep = doi.as_deref().map(is_preprint_doi).unwrap_or(false)
+        || venue.as_deref().map(is_preprint_venue_name).unwrap_or(false);
+    let track = if is_prep {
+        None
+    } else {
+        venue.as_deref().and_then(|v| infer_venue_track(v, doi.as_deref(), None))
+    };
+    let version_type = if is_prep {
+        "PREPRINT"
+    } else if matches!(csl_type, "book" | "monograph") {
+        "BOOK_FORMAL"
+    } else if matches!(csl_type, "chapter") {
+        "BOOK_CHAPTER_FORMAL"
+    } else if csl_type.contains("journal") {
+        "JOURNAL_FORMAL"
+    } else {
+        "CONFERENCE_FORMAL"
+    };
+
+    let mut obs = BTreeMap::new();
+    obs.insert("title".to_string(), title.clone());
+    if !author_strs.is_empty() {
+        obs.insert("author".to_string(), author_strs.join(" and "));
+    }
+    if let Some(y) = year {
+        obs.insert("year".to_string(), y.to_string());
+    }
+    if let Some(v) = &venue {
+        obs.insert("venue".to_string(), v.clone());
+    }
+    if let Some(vol) = &volume {
+        obs.insert("volume".to_string(), vol.clone());
+    }
+    if let Some(num) = &number {
+        obs.insert("number".to_string(), num.clone());
+    }
+    if let Some(p) = &pages {
+        obs.insert("pages".to_string(), p.clone());
+    }
+    if let Some(pub_s) = &publisher {
+        obs.insert("publisher".to_string(), pub_s.clone());
+    }
+    if let Some(d) = &doi {
+        obs.insert("doi".to_string(), d.clone());
+    }
+
+    let ev_id = format!("ev:{}:doi_org:{}", entry_id, record_id);
+    let ev = EvidenceRecord {
+        evidence_id: ev_id.clone(),
+        provider: "doi_org".to_string(),
+        source_role: SourceRole::Registry,
+        record_id: record_id.clone(),
+        record_url: record_url.clone(),
+        url_label: "DOI".to_string(),
+        retrieved_at: Utc::now().to_rfc3339(),
+        link_state: LinkState::Read,
+        snapshot_hash: hash_observed(&obs),
+        observed_fields: obs,
+        origin_upstream: Some("doi_org_csl".to_string()),
+        from_cache,
+    };
+
+    let (ax_id, ax_ver) = match doi.as_deref().and_then(extract_arxiv_from_doi) {
+        Some((a, v)) => (Some(a), v),
+        None => (None, None),
+    };
+    let vid = if let Some(ax) = &ax_id {
+        format!("arxiv:{}", ax)
+    } else {
+        format!("doi:{}", record_id)
+    };
+
+    let cand = CandidateVersion {
+        version_id: vid,
+        work_id: None,
+        version_type: version_type.to_string(),
+        label: format!(
+            "{} {}",
+            venue.clone().or_else(|| publisher.clone()).unwrap_or_else(|| "DOI.org".to_string()),
+            year.map(|y| y.to_string()).unwrap_or_default()
+        )
+        .trim()
+        .to_string(),
+        normalized_title: canonical_title_for_match(&title),
+        title,
+        authors,
+        year,
+        alt_years: year.into_iter().collect(),
+        date_type: Some("print".to_string()),
+        date_raw: year.map(|y| y.to_string()),
+        date_precision: "year".to_string(),
+        venue,
+        track,
+        volume,
+        number,
+        pages,
+        article_number: None,
+        publisher: publisher.clone(),
+        alt_publishers: publisher.into_iter().collect(),
+        isbn: None,
+        editors: Vec::new(),
+        doi,
+        arxiv_id: ax_id,
+        arxiv_version: ax_ver,
+        acl_id: None,
+        dblp_key: None,
+        openreview_id: None,
+        journal_ref: None,
+        canonical_url: record_url,
+        score: 0.0,
+        match_track: match_track.to_string(),
+        source_role: SourceRole::Registry,
+        evidence_ids: vec![ev_id],
+    };
+
+    Ok((vec![cand], vec![ev]))
 }
 
 fn extract_crossref_date(
@@ -2507,7 +2846,9 @@ fn parse_dblp_json(
                 v.as_str()
                     .map(|s| s.to_string())
                     .or_else(|| v.as_array()?.first()?.as_str().map(|s| s.to_string()))
-            });
+            })
+            .map(|s| sanitize_canonical_venue_name(&s))
+            .filter(|s| !s.is_empty());
         let year = info
             .get("year")
             .and_then(|y| y.as_str())
@@ -2921,7 +3262,8 @@ fn parse_openalex_json(
         let venue = item
             .pointer("/primary_location/source/display_name")
             .and_then(|s| s.as_str())
-            .map(|s| s.to_string());
+            .map(sanitize_canonical_venue_name)
+            .filter(|s| !s.is_empty());
         let oa_type = item.get("type").and_then(|s| s.as_str()).unwrap_or("");
 
         let first_page = item.pointer("/biblio/first_page").and_then(|s| s.as_str());
@@ -3133,8 +3475,8 @@ fn parse_s2_json(
             .pointer("/publicationVenue/name")
             .or_else(|| item.get("venue"))
             .and_then(|s| s.as_str())
-            .filter(|s| !s.trim().is_empty())
-            .map(|s| s.to_string());
+            .map(sanitize_canonical_venue_name)
+            .filter(|s| !s.trim().is_empty());
 
         let doi = item
             .pointer("/externalIds/DOI")
@@ -3323,7 +3665,8 @@ fn parse_ieee_json(
         let venue = art
             .get("publication_title")
             .and_then(|s| s.as_str())
-            .map(collapse_ws);
+            .map(sanitize_canonical_venue_name)
+            .filter(|s| !s.is_empty());
         let sp = art.get("start_page").and_then(|s| s.as_str());
         let ep = art.get("end_page").and_then(|s| s.as_str());
         let pages = match (sp, ep) {
@@ -3569,13 +3912,19 @@ fn parse_open_library_search_json(
         let isbn = doc
             .get("isbn")
             .and_then(|a| a.as_array())
-            .and_then(|a| {
-                a.iter()
-                    .filter_map(|x| x.as_str())
-                    .find(|s| s.len() == 13)
-                    .or_else(|| a.first().and_then(|x| x.as_str()))
+            .map(|arr| {
+                let mut list = Vec::new();
+                for x in arr.iter().take(24) {
+                    if let Some(s) = x.as_str() {
+                        let clean: String =
+                            s.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+                        if !clean.is_empty() && !list.contains(&clean) {
+                            list.push(clean);
+                        }
+                    }
+                }
+                list.join(",")
             })
-            .map(|s| s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>())
             .filter(|s| !s.is_empty());
 
         let mut obs = BTreeMap::new();
@@ -3742,8 +4091,25 @@ fn parse_open_library_search_json(
                     existing.publisher = Some(good_p.clone());
                 }
             }
-            if existing.isbn.is_none() && cand.isbn.is_some() {
-                existing.isbn = cand.isbn.clone();
+            if let Some(cand_isbn) = &cand.isbn {
+                let mut merged_isbns: Vec<String> = existing
+                    .isbn
+                    .as_deref()
+                    .unwrap_or("")
+                    .split(',')
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+                    .collect();
+                for part in cand_isbn.split(',').filter(|s| !s.is_empty()) {
+                    if !merged_isbns.iter().any(|e| e.eq_ignore_ascii_case(part))
+                        && merged_isbns.len() < 32
+                    {
+                        merged_isbns.push(part.to_string());
+                    }
+                }
+                if !merged_isbns.is_empty() {
+                    existing.isbn = Some(merged_isbns.join(","));
+                }
             }
             for eid in &cand.evidence_ids {
                 if !existing.evidence_ids.contains(eid) {
@@ -3810,7 +4176,8 @@ fn parse_europe_pmc_json(
             .pointer("/journalInfo/journal/title")
             .or_else(|| item.get("journalTitle"))
             .and_then(|s| s.as_str())
-            .map(|s| collapse_ws(&strip_publisher_inline_tags(s)));
+            .map(sanitize_canonical_venue_name)
+            .filter(|s| !s.is_empty());
 
         let volume = item
             .pointer("/journalInfo/volume")

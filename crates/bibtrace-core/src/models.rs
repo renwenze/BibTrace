@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const RULES_VERSION: &str = "2.1.0";
+pub const RULES_VERSION: &str = "2.2.0";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Which round of the 3-stage adjudication pipeline finalized this entry's current verdict:
-/// Round 1 (`RULE`) -> Round 2 (`LLM`, opt-in edge-case only) -> Round 3 (`HUMAN` final choice).
+/// Round 1 (`RULE`) -> Round 2 (`LLM`, live search & conservative arbiter) -> Round 3 (`HUMAN` errata workbench).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum AdjudicatedBy {
@@ -15,23 +15,44 @@ pub enum AdjudicatedBy {
     Human,
 }
 
-/// Converged 5+1 final evaluation outcomes for intuitive researcher triage:
+/// Clean 7-way mutually-exclusive classification for Stage-3 Interactive Errata Workbench:
 /// 1. `PASS` (通过)
 /// 2. `FIELD_ISSUE` (关键字段错误 / 缺失)
-/// 3. `VERSION_OR_DUPLICATE` (有正式版 / 重复引用)
-/// 4. `AMBIGUOUS` (待人工消歧)
-/// 5. `NOT_FOUND` (未检索到 / 疑似不存在)
-/// 6. `SYSTEM_ERROR` (解析或网络异常 / 未联网检查)
+/// 3. `FORMAL_UPGRADE` (可升级正式版 — separated from duplicates!)
+/// 4. `DUPLICATE` (重复引用 — grouped side-by-side!)
+/// 5. `AMBIGUOUS` (待人工消歧)
+/// 6. `NOT_FOUND` (暂未检出出处)
+/// 7. `SYSTEM_ERROR` (解析或网络异常)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum EvaluationBucket {
     SystemError,
     NotFound,
     Ambiguous,
+    Duplicate,
+    #[serde(alias = "VERSION_OR_DUPLICATE")]
+    FormalUpgrade,
     FieldIssue,
-    VersionOrDuplicate,
     #[default]
     Pass,
+}
+
+/// Stage-3 Human Errata decision & override state stored per entry.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EntryErrataState {
+    #[serde(default)]
+    pub handled: bool,
+    /// `"NONE"` | `"APPLY_FIELDS"` | `"KEEP_ORIGINAL"` | `"UPGRADE_FORMAL"` | `"SELECT_CANDIDATE"`
+    /// | `"DELETE_ENTRY"` | `"MERGE_DUPLICATE_DELETE"` | `"MANUAL_BIBTEX"`
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub accepted_fields: Vec<String>,
+    pub target_version_id: Option<String>,
+    pub merged_into_bibkey: Option<String>,
+    pub custom_bibtex: Option<String>,
+    pub note: Option<String>,
+    pub updated_at: Option<String>,
 }
 
 /// All user-selectable completeness fields on the Start Page.
@@ -470,6 +491,8 @@ pub struct EntryVerificationResult {
     pub conflicts: Vec<ConflictRecord>,
     pub evidence: Vec<EvidenceRecord>,
     pub attempts: Vec<ProviderAttemptLog>,
+    #[serde(default)]
+    pub errata_state: EntryErrataState,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -487,6 +510,8 @@ pub struct DuplicateGroupView {
     pub group_kind: DuplicateGroupKind,
     pub basis: String,
     pub recommended_keep_entry_id: Option<String>,
+    #[serde(default)]
+    pub kept_entry_id: Option<String>,
     pub members: Vec<DuplicateMemberView>,
     pub field_diffs: BTreeMap<String, Vec<String>>,
     pub review_state: ReviewState,

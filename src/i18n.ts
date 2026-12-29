@@ -34,7 +34,8 @@ export const UI_TEXT = {
     navWorkspace: "当前工作区",
     navHistory: "任务历史",
     navSettings: "检索服务与 API Key",
-    exportPdf: "导出 PDF",
+    exportBib: "导出修改后 .bib",
+    exportPdf: "导出统计报告 PDF",
     exportScopeAll: "全部条目",
     exportScopeFiltered: "当前筛选结果",
     modeRecommended: "推荐配置",
@@ -80,7 +81,8 @@ export const UI_TEXT = {
     navWorkspace: "Workspace",
     navHistory: "Run History",
     navSettings: "Providers & API Keys",
-    exportPdf: "Export PDF",
+    exportBib: "Export Corrected .bib",
+    exportPdf: "Export Report PDF",
     exportScopeAll: "All Entries",
     exportScopeFiltered: "Filtered View",
     modeRecommended: "Recommended",
@@ -126,26 +128,30 @@ export function labelEvalBucket(b: EvaluationBucket | undefined, lang: Language)
   const bucket = b || "SYSTEM_ERROR";
   const zh: Record<EvaluationBucket, string> = {
     PASS: "通过",
-    FIELD_ISSUE: "关键字段错误/缺失",
-    VERSION_OR_DUPLICATE: "可升级正式版 / 重复引用",
+    FIELD_ISSUE: "字段错误/缺失",
+    FORMAL_UPGRADE: "可升级正式版",
+    DUPLICATE: "重复引用",
+    VERSION_OR_DUPLICATE: "可升级正式版",
     AMBIGUOUS: "待人工消歧",
-    NOT_FOUND: "未检索到/疑似不存在",
-    SYSTEM_ERROR: "解析或网络异常",
+    NOT_FOUND: "暂未检出出处",
+    SYSTEM_ERROR: "解析/网络异常",
   };
   const en: Record<EvaluationBucket, string> = {
     PASS: "PASS",
-    FIELD_ISSUE: "KEY FIELD ISSUE",
-    VERSION_OR_DUPLICATE: "FORMAL / DUPLICATE",
+    FIELD_ISSUE: "FIELD ISSUE",
+    FORMAL_UPGRADE: "FORMAL UPGRADE",
+    DUPLICATE: "DUPLICATE",
+    VERSION_OR_DUPLICATE: "FORMAL UPGRADE",
     AMBIGUOUS: "DISAMBIGUATE",
-    NOT_FOUND: "NOT FOUND",
+    NOT_FOUND: "UNFOUND",
     SYSTEM_ERROR: "PARSE / NET ERR",
   };
   return lang === "zh-CN" ? zh[bucket] || bucket : en[bucket] || bucket;
 }
 
 /// Entry-level precise horizontal badge text:
-/// 1. Shows `排队待检` / `检索核验中…` when the entry hasn't finished checking yet (never falsely showing "解析或网络异常"!).
-/// 2. Splits `VERSION_OR_DUPLICATE` into unambiguous `可升级正式版` vs `重复引用` so the user immediately knows which one it is!
+/// 1. Shows `排队待检` / `检索核验中…` when the entry hasn't finished checking yet.
+/// 2. Distinguishes `FORMAL_UPGRADE` vs `DUPLICATE` cleanly.
 export function labelEntryOutcomeBadge(
   e: Pick<
     EntryVerificationResult,
@@ -173,19 +179,11 @@ export function labelEntryOutcomeBadge(
   }
 
   const bk = e.eval_bucket || "SYSTEM_ERROR";
-  if (bk === "VERSION_OR_DUPLICATE") {
-    const hasFormalUpgrade =
-      (Boolean(e.formal_version_id) && e.formal_version_id !== e.cited_version_id) ||
-      (Boolean(e.preferred_version_id) && e.preferred_version_id !== e.cited_version_id) ||
-      e.tags.includes("FORMAL_VERSION_FOUND");
-    const isDup = e.tags.includes("DUPLICATE_ENTRY");
-    if (hasFormalUpgrade && isDup) {
-      return zh ? "可升级正式版 · 重复" : "FORMAL + DUP";
-    }
-    if (isDup) {
-      return zh ? "重复引用" : "DUPLICATE";
-    }
-    return zh ? "可升级正式版" : "FORMAL AVAIL";
+  if (bk === "DUPLICATE" || (bk === "VERSION_OR_DUPLICATE" && e.tags.includes("DUPLICATE_ENTRY"))) {
+    return zh ? "重复引用" : "DUPLICATE";
+  }
+  if (bk === "FORMAL_UPGRADE" || bk === "VERSION_OR_DUPLICATE") {
+    return zh ? "可升级正式版" : "FORMAL UPGRADE";
   }
 
   if (bk === "FIELD_ISSUE") {
@@ -199,6 +197,51 @@ export function labelEntryOutcomeBadge(
   }
 
   return labelEvalBucket(bk, lang);
+}
+
+export function labelErrataSummary(
+  e: Pick<EntryVerificationResult, "eval_bucket" | "errata_state">,
+  lang: Language
+): { text: string; tone: "none" | "pending" | "fixed" | "deleted" | "kept" } {
+  const zh = lang === "zh-CN";
+  const st = e.errata_state;
+  if (!st || !st.handled || !st.mode || st.mode === "NONE") {
+    if (e.eval_bucket === "PASS") {
+      return { text: zh ? "原样通过" : "Verified OK", tone: "none" };
+    }
+    return { text: zh ? "待人工勘误" : "Pending Errata", tone: "pending" };
+  }
+  switch (st.mode) {
+    case "APPLY_FIELDS":
+      if (!st.accepted_fields || st.accepted_fields.length === 0) {
+        return { text: zh ? "✓ 保留原值" : "✓ Kept Original", tone: "kept" };
+      }
+      return {
+        text: zh
+          ? `✓ 已修字段 (${st.accepted_fields.join(", ")})`
+          : `✓ Fixed (${st.accepted_fields.join(", ")})`,
+        tone: "fixed",
+      };
+    case "UPGRADE_FORMAL":
+      return { text: zh ? "✓ 已升级正式版" : "✓ Upgraded Formal", tone: "fixed" };
+    case "SELECT_CANDIDATE":
+      return { text: zh ? "✓ 已采信候选" : "✓ Candidate Adopted", tone: "fixed" };
+    case "MANUAL_BIBTEX":
+      return { text: zh ? "✓ 已手动改原文" : "✓ Manual BibTeX", tone: "fixed" };
+    case "MERGE_DUPLICATE_DELETE":
+      return {
+        text: zh
+          ? `✓ 合并移除 (留 ${st.merged_into_bibkey || ""})`
+          : `✓ Merged into ${st.merged_into_bibkey || "primary"}`,
+        tone: "deleted",
+      };
+    case "DELETE_ENTRY":
+      return { text: zh ? "✓ 已标记删除" : "✓ Marked Deleted", tone: "deleted" };
+    case "KEEP_ORIGINAL":
+      return { text: zh ? "✓ 确认保留原文" : "✓ Kept Original", tone: "kept" };
+    default:
+      return { text: zh ? "✓ 已处理" : "✓ Handled", tone: "kept" };
+  }
 }
 
 export function labelAdjudicatedBy(adj: AdjudicatedBy | undefined, lang: Language): string {

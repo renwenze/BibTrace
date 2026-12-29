@@ -5,8 +5,8 @@ use crate::models::{
     SourceRole, VersionLinkRecord,
 };
 use crate::normalize::{
-    author_sequence_f1, is_pod_or_facsimile_reprint_publisher, isbns_equivalent,
-    strip_book_series_descriptors, title_numbers_compatible, title_similarity,
+    author_sequence_f1, has_unmatched_paratext_subtitle, is_pod_or_facsimile_reprint_publisher,
+    isbns_equivalent, strip_book_series_descriptors, title_numbers_compatible, title_similarity,
     NormalizedEntryData,
 };
 use crate::providers::extract_arxiv_from_doi;
@@ -329,14 +329,14 @@ pub fn resolve_entity_and_versions(
 
         // Non-ID Multi-Dimensional Auto-Lock Guard (for non-book papers):
         // Never blindly lock a merely fuzzy title match (`top_t_sim < 0.98`) when no ID matches AND
-        // publication year diverges by >= 2 years while venue also conflicts (e.g. 1906 Ann. Phys. vs 1915 repository translation)!
+        // publication year diverges by >= 2 years while venue also conflicts (e.g. 1917 Sitzungsberichte vs 2025 BBAW commentary)!
+        // IMPORTANT: Check `norm.resource_category` ONLY — never let a candidate's `BOOK_FORMAL` tag poison an `@article`!
         let is_book_entry_check = matches!(
             norm.resource_category,
             ResourceCategory::Book | ResourceCategory::BookChapter
-        ) || matches!(
-            top_cand.version_type.as_str(),
-            "BOOK_FORMAL" | "BOOK_CHAPTER_FORMAL"
         );
+        let is_paratext_hijack =
+            !has_id_match_on_top && has_unmatched_paratext_subtitle(ut, &top_cand.title);
         let is_preprint_pair = norm.resource_category == ResourceCategory::Preprint
             || top_cand.version_type == "PREPRINT";
         let severe_non_id_year_venue_conflict = if !has_id_match_on_top
@@ -373,6 +373,7 @@ pub fn resolve_entity_and_versions(
             || !nums_match
             || auth_f1 < 0.50
             || incompatible_book_vs_review
+            || is_paratext_hijack
             || severe_non_id_year_venue_conflict
         {
             let existence = if top_t_sim >= 0.65 || severe_non_id_year_venue_conflict {
@@ -1635,6 +1636,7 @@ pub fn compute_verified_duplicate_groups(
                     list.len() - 1
                 ),
                 recommended_keep_entry_id: keep_id,
+                kept_entry_id: None,
                 members,
                 field_diffs: diff_verified_entries(list),
                 review_state: ReviewState::Pending,
@@ -1705,31 +1707,72 @@ pub fn compute_verified_duplicate_groups(
             })
             .collect();
 
+        for a in &cluster {
+            for b in &cluster {
+                if a.entry_id < b.entry_id {
+                    same_ver_entry_pairs.insert((a.entry_id.clone(), b.entry_id.clone()));
+                }
+            }
+        }
+
         out.push(DuplicateGroupView {
             group_id: format!("{}:multiver:{}", run_id, m_idx + 1),
             group_kind: DuplicateGroupKind::MultipleVersions,
             basis: "同一作品的不同版本（如预印本与正式版/修订稿）同时出现在参考文献中，请检查是否确需并引。".to_string(),
             recommended_keep_entry_id: formal_keep,
+            kept_entry_id: None,
             members,
             field_diffs: diff_verified_entries(&cluster),
             review_state: ReviewState::Pending,
         });
     }
 
-    // Keep any offline LOCAL_SUSPECTED group whose members were NOT already upgraded to DUPLICATE_VERSION
+    // Also mark pairs covered by DUPLICATE_BIBKEY so we never emit duplicate cards for the same pair
+    for g in &out {
+        for a in &g.members {
+            for b in &g.members {
+                if a.entry_id < b.entry_id {
+                    same_ver_entry_pairs.insert((a.entry_id.clone(), b.entry_id.clone()));
+                }
+            }
+        }
+    }
+
+    let entry_by_id: BTreeMap<&str, &EntryVerificationResult> =
+        entries.iter().map(|e| (e.entry_id.as_str(), e)).collect();
+
+    // Keep offline LOCAL_SUSPECTED groups ONLY when:
+    // 1. Their member pairs were NOT already covered by DUPLICATE_VERSION / MULTIPLE_VERSIONS / DUPLICATE_BIBKEY;
+    // 2. Online verification has NOT proven the members to be two distinct formal publications (e.g. Monaghan 1992 vs 2005)!
     for lg in local_groups {
         if lg.group_kind == DuplicateGroupKind::LocalSuspected {
-            let already_covered = lg.members.len() >= 2 && {
-                let a = &lg.members[0].entry_id;
-                let b = &lg.members[1].entry_id;
-                let pair = if a < b {
-                    (a.clone(), b.clone())
-                } else {
-                    (b.clone(), a.clone())
-                };
-                same_ver_entry_pairs.contains(&pair)
-            };
-            if !already_covered {
+            let mut any_pair_covered = false;
+            let mut all_pairs_distinct_formal = lg.members.len() >= 2;
+            for i in 0..lg.members.len() {
+                for j in (i + 1)..lg.members.len() {
+                    let a = &lg.members[i].entry_id;
+                    let b = &lg.members[j].entry_id;
+                    let pair = if a < b {
+                        (a.clone(), b.clone())
+                    } else {
+                        (b.clone(), a.clone())
+                    };
+                    if same_ver_entry_pairs.contains(&pair) {
+                        any_pair_covered = true;
+                    }
+                    let proven_distinct = match (
+                        entry_by_id.get(a.as_str()),
+                        entry_by_id.get(b.as_str()),
+                    ) {
+                        (Some(ea), Some(eb)) => are_verified_distinct_formal_works(ea, eb),
+                        _ => false,
+                    };
+                    if !proven_distinct {
+                        all_pairs_distinct_formal = false;
+                    }
+                }
+            }
+            if !any_pair_covered && !all_pairs_distinct_formal {
                 out.push(lg.clone());
             }
         }
@@ -1738,7 +1781,56 @@ pub fn compute_verified_duplicate_groups(
     out
 }
 
+fn are_verified_distinct_formal_works(
+    a: &EntryVerificationResult,
+    b: &EntryVerificationResult,
+) -> bool {
+    if !matches!(a.existence, ExistenceStatus::Confirmed | ExistenceStatus::IndexOnly)
+        || !matches!(b.existence, ExistenceStatus::Confirmed | ExistenceStatus::IndexOnly)
+    {
+        return false;
+    }
+    if matches!(
+        a.resource_category,
+        ResourceCategory::Book | ResourceCategory::BookChapter | ResourceCategory::Preprint
+    ) || matches!(
+        b.resource_category,
+        ResourceCategory::Book | ResourceCategory::BookChapter | ResourceCategory::Preprint
+    ) {
+        return false;
+    }
+    let (Some(ca_id), Some(cb_id)) = (&a.cited_version_id, &b.cited_version_id) else {
+        return false;
+    };
+    if ca_id == cb_id {
+        return false;
+    }
+    let Some(va) = a.versions.iter().find(|v| &v.version_id == ca_id) else {
+        return false;
+    };
+    let Some(vb) = b.versions.iter().find(|v| &v.version_id == cb_id) else {
+        return false;
+    };
+    if va.version_type == "PREPRINT" || vb.version_type == "PREPRINT" {
+        return false;
+    }
+    if let (Some(da), Some(db)) = (&va.doi, &vb.doi) {
+        if !da.eq_ignore_ascii_case(db) {
+            return true;
+        }
+    }
+    if let (Some(ya), Some(yb)) = (va.year, vb.year) {
+        if (ya - yb).abs() >= 2 {
+            return true;
+        }
+    }
+    false
+}
+
 fn share_work_lineage(a: &EntryVerificationResult, b: &EntryVerificationResult) -> bool {
+    if are_verified_distinct_formal_works(a, b) {
+        return false;
+    }
     if let (Some(fa), Some(fb)) = (&a.formal_version_id, &b.formal_version_id) {
         if fa == fb {
             return true;
@@ -1753,6 +1845,21 @@ fn share_work_lineage(a: &EntryVerificationResult, b: &EntryVerificationResult) 
         if fa == cb {
             return true;
         }
+    }
+    let a_is_prep = a
+        .cited_version_id
+        .as_ref()
+        .and_then(|cid| a.versions.iter().find(|v| &v.version_id == cid))
+        .map(|v| v.version_type == "PREPRINT")
+        .unwrap_or(a.resource_category == ResourceCategory::Preprint);
+    let b_is_prep = b
+        .cited_version_id
+        .as_ref()
+        .and_then(|cid| b.versions.iter().find(|v| &v.version_id == cid))
+        .map(|v| v.version_type == "PREPRINT")
+        .unwrap_or(b.resource_category == ResourceCategory::Preprint);
+    if !a_is_prep && !b_is_prep {
+        return false;
     }
     let work_vids_a: BTreeSet<&str> = a
         .versions
@@ -1812,9 +1919,15 @@ mod v050_tests {
         assert!(is_preprint_doi("10.1101/2024.06.01.596123"));
         assert!(is_preprint_doi("10.21203/rs.3.rs-123456/v1"));
         assert!(is_preprint_doi("10.26434/chemrxiv-2024-abc"));
+        assert!(is_preprint_doi("10.5281/zenodo.19604514"));
+        assert!(is_preprint_doi("10.6084/m9.figshare.123456"));
         assert!(!is_preprint_doi("10.1101/gad.351234.123")); // CSH formal journal
+        assert!(!is_preprint_doi("10.1007/978-3-030-55973-1_6")); // Springer formal proceedings
         assert!(is_preprint_venue_name("arXiv.org"));
         assert!(is_preprint_venue_name("CoRR"));
+        assert!(is_preprint_venue_name(
+            "Zenodo (CERN European Organization for Nuclear Research)"
+        ));
 
         let bib = r#"@article{kastner2024arena3preprint,
           title={{Arena 3.0: Advancing social navigation in collaborative and highly dynamic environments}},
@@ -1900,5 +2013,43 @@ mod v050_tests {
         assert_eq!(out.versions.len(), 1, "arXiv and 10.48550/arxiv.* must merge into 1 single PREPRINT");
         assert_eq!(out.cited_version_id.as_deref(), Some("arxiv:2406.00837"));
         assert_eq!(out.formal_version_id, None, "10.48550/arxiv.* must NEVER trigger formal upgrade");
+    }
+
+    #[test]
+    fn test_monaghan_1992_vs_2005_distinct_formal_reviews_never_flagged_as_duplicates() {
+        let bib = r#"
+@article{monaghan1992smoothed,
+  title={Smoothed particle hydrodynamics},
+  author={Monaghan, Joe J},
+  journal={Annual Review of Astronomy and Astrophysics},
+  volume={30},
+  pages={543--574},
+  year={1992}
+}
+@article{monaghan2005smoothed,
+  title={Smoothed particle hydrodynamics},
+  author={Monaghan, Joe J},
+  journal={Reports on Progress in Physics},
+  volume={68},
+  number={8},
+  pages={1703--1759},
+  year={2005}
+}
+"#;
+        let ing = parse_bibtex_bytes(bib.as_bytes(), Some("UTF-8")).unwrap();
+        let pairs: Vec<_> = ing
+            .entries
+            .into_iter()
+            .map(|pe| {
+                let nd = normalize_parsed_entry(&pe);
+                (pe, nd)
+            })
+            .collect();
+        let (groups, _) = crate::normalize::detect_local_duplicates("run_monaghan", &pairs);
+        assert!(
+            groups.is_empty(),
+            "Monaghan 1992 (ARAA) and Monaghan 2005 (Rep. Prog. Phys.) are distinct papers and MUST NOT be grouped as duplicates! got: {:?}",
+            groups
+        );
     }
 }

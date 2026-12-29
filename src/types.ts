@@ -31,10 +31,23 @@ export type AdjudicatedBy = "RULE" | "LLM" | "HUMAN";
 export type EvaluationBucket =
   | "PASS"
   | "FIELD_ISSUE"
-  | "VERSION_OR_DUPLICATE"
+  | "FORMAL_UPGRADE"
+  | "DUPLICATE"
   | "AMBIGUOUS"
   | "NOT_FOUND"
-  | "SYSTEM_ERROR";
+  | "SYSTEM_ERROR"
+  | "VERSION_OR_DUPLICATE";
+
+export interface EntryErrataState {
+  handled: boolean;
+  mode: string;
+  accepted_fields: string[];
+  target_version_id?: string | null;
+  merged_into_bibkey?: string | null;
+  custom_bibtex?: string | null;
+  note?: string | null;
+  updated_at?: string | null;
+}
 
 export type ExistenceStatus =
   | "CONFIRMED"
@@ -367,6 +380,7 @@ export interface EntryVerificationResult {
   conflicts: ConflictRecord[];
   evidence: EvidenceRecord[];
   attempts: ProviderAttemptLog[];
+  errata_state?: EntryErrataState;
 }
 
 export interface DuplicateMemberView {
@@ -382,6 +396,7 @@ export interface DuplicateGroupView {
   group_kind: DuplicateGroupKind;
   basis: string;
   recommended_keep_entry_id?: string | null;
+  kept_entry_id?: string | null;
   members: DuplicateMemberView[];
   field_diffs: Record<string, string[]>;
   review_state: ReviewState;

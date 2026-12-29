@@ -3,6 +3,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { open as shellOpen } from "@tauri-apps/plugin-shell";
 import {
   DuplicateGroupView,
+  EntryErrataState,
   EntryVerificationResult,
   HumanDecisionRecord,
   LlmSettingsView,
@@ -382,6 +383,66 @@ export const api = {
     selected_value?: string | null;
     rationale?: string | null;
   }) => safeInvoke<RunOverview>("record_decision", { req }),
+
+  applyErrata: (req: {
+    run_id: string;
+    expected_revision: number;
+    target_type: "ENTRY" | "DUPLICATE_GROUP";
+    target_id: string;
+    mode:
+      | "APPLY_FIELDS"
+      | "KEEP_ORIGINAL"
+      | "UPGRADE_FORMAL"
+      | "SELECT_CANDIDATE"
+      | "DELETE_ENTRY"
+      | "MANUAL_BIBTEX"
+      | "MERGE_GROUP"
+      | "KEEP_ALL_GROUP"
+      | "RESET";
+    accepted_fields?: string[];
+    target_version_id?: string | null;
+    keep_entry_id?: string | null;
+    custom_bibtex?: string | null;
+    note?: string | null;
+  }) =>
+    safeInvoke<RunOverview>("apply_errata", {
+      req: {
+        ...req,
+        accepted_fields: req.accepted_fields ?? [],
+        target_version_id: req.target_version_id ?? null,
+        keep_entry_id: req.keep_entry_id ?? null,
+        custom_bibtex: req.custom_bibtex ?? null,
+        note: req.note ?? null,
+      },
+    }),
+
+  previewEntryBibtex: (entryId: string, draftOverride?: EntryErrataState | null) =>
+    safeInvoke<string | null>("preview_entry_bibtex", {
+      entryId,
+      draftOverride: draftOverride ?? null,
+    }),
+
+  exportCorrectedBibWithDialog: async (params: {
+    runId: string;
+    fileName: string;
+  }): Promise<string | null> => {
+    if (!isDesktopRuntime()) {
+      throw new Error("请切换到独立桌面应用窗口「BibTrace」导出 .bib 文件。");
+    }
+    const baseStem = params.fileName.replace(/\.[^.]+$/, "");
+    const defaultName = `${baseStem}_corrected.bib`;
+    const targetPath = await save({
+      defaultPath: defaultName,
+      filters: [{ name: "BibTeX Bibliography", extensions: ["bib"] }],
+    });
+    if (!targetPath) {
+      return null;
+    }
+    return safeInvoke<string>("export_corrected_bib", {
+      runId: params.runId,
+      targetPath,
+    });
+  },
 
   exportReportWithDialog: async (params: {
     runId: string;

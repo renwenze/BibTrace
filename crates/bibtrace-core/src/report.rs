@@ -1,3 +1,6 @@
+use crate::errata::{
+    compute_errata_process_stats, compute_tex_citation_impact, describe_entry_errata_process,
+};
 use crate::models::*;
 use crate::normalize::{fold_latin_diacritics, strip_outer_protective_braces};
 use crate::providers::sanitize_report_record_url;
@@ -1075,25 +1078,25 @@ fn entry_issue_badge_label(e: &EntryVerificationResult, en: bool) -> &'static st
         EvaluationBucket::FieldIssue => {
             if en { "FIELD ISSUE" } else { "关键字段错误/缺失" }
         }
-        EvaluationBucket::VersionOrDuplicate => {
-            let has_upg = formal_upgrade_target(e).is_some()
-                || e.tags.iter().any(|t| t == "FORMAL_VERSION_FOUND");
-            let is_dup = entry_is_duplicate(e);
-            if has_upg && is_dup {
-                if en { "UPGRADE + DUPLICATE" } else { "可升级正式版 · 重复引用" }
-            } else if is_dup {
-                if en { "DUPLICATE" } else { "重复引用" }
-            } else if en {
+        EvaluationBucket::FormalUpgrade => {
+            if en {
                 "FORMAL UPGRADE"
             } else {
                 "可升级正式版"
+            }
+        }
+        EvaluationBucket::Duplicate => {
+            if en {
+                "DUPLICATE"
+            } else {
+                "重复引用"
             }
         }
         EvaluationBucket::Ambiguous => {
             if en { "AMBIGUOUS" } else { "待人工消歧" }
         }
         EvaluationBucket::NotFound => {
-            if en { "NOT FOUND" } else { "未检索到/疑似不存在" }
+            if en { "UNFOUND / NOT INDEXED" } else { "暂未检出出处" }
         }
         EvaluationBucket::SystemError => {
             if en { "PARSE / NET ERROR" } else { "解析或网络异常" }
@@ -1235,9 +1238,9 @@ fn collect_entry_problem_lines(
     if e.eval_bucket == EvaluationBucket::NotFound && bullets.is_empty() {
         bullets.push((
             if en {
-                "No matching publication record found across scholarly databases or Round-2 live web search; please verify title/author spelling or check for hallucinated citation.".to_string()
+                "Not indexed or not retrieved across configured scholarly databases and Round-2 live web search (kept for human confirmation).".to_string()
             } else {
-                "常规权威学术库与第 2 轮联网核查均未检索到该文献，请核对标题/作者拼写或排查虚构引用。".to_string()
+                "当前开放学术库与第 2 轮联网搜索暂未检出出处，留待人工确认是否保留或删除。".to_string()
             },
             None,
         ));
@@ -1258,6 +1261,19 @@ fn collect_entry_problem_lines(
                 "Verification incomplete due to syntax error, network failure, or offline-only mode.".to_string()
             } else {
                 "因语法异常、网络请求失败或纯本地离线模式，未能完成核验。".to_string()
+            },
+            None,
+        ));
+    }
+
+    if let Some(errata_line) = describe_entry_errata_process(e, en) {
+        bullets.push((errata_line, None));
+    } else if e.eval_bucket != EvaluationBucket::Pass {
+        bullets.push((
+            if en {
+                "Stage-3 Errata: Pending human action (kept unchanged in exported .bib)".to_string()
+            } else {
+                "人工勘误记录：未作改动（导出 .bib 默认保留原条目）".to_string()
             },
             None,
         ));
@@ -1303,13 +1319,8 @@ fn compute_summary_stats(entries: &[EntryVerificationResult]) -> SummaryBucketSt
         match e.eval_bucket {
             EvaluationBucket::Pass => st.pass_cnt += 1,
             EvaluationBucket::FieldIssue => st.field_issue_cnt += 1,
-            EvaluationBucket::VersionOrDuplicate => {
-                if entry_is_duplicate(e) && formal_upgrade_target(e).is_none() {
-                    st.duplicate_cnt += 1;
-                } else {
-                    st.upgrade_cnt += 1;
-                }
-            }
+            EvaluationBucket::FormalUpgrade => st.upgrade_cnt += 1,
+            EvaluationBucket::Duplicate => st.duplicate_cnt += 1,
             EvaluationBucket::NotFound => st.not_found_cnt += 1,
             EvaluationBucket::Ambiguous => st.ambiguous_cnt += 1,
             EvaluationBucket::SystemError => st.sys_err_cnt += 1,
@@ -1350,7 +1361,7 @@ fn render_swiss_summary_print_html(snap: &RunReportSnapshot) -> Result<String> {
             "#1D4ED8",
         ),
         (
-            if en { "NOT FOUND / UNVERIFIED" } else { "未检索到或疑似不存在" },
+            if en { "UNFOUND / NOT INDEXED" } else { "暂未检出出处" },
             st.not_found_cnt,
             "#52525B",
         ),
@@ -1401,15 +1412,116 @@ fn render_swiss_summary_print_html(snap: &RunReportSnapshot) -> Result<String> {
         ));
     }
 
+    let errata_st = compute_errata_process_stats(&snap.entries);
+    let errata_banner_html = if en {
+        format!(
+            r#"<div class="ok-box" style="margin-top:8px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;"><strong>Stage-3 Human Errata Summary:</strong> Handled {} entries (Accepted Field Fixes: {} &nbsp;·&nbsp; Upgraded to Formal: {} &nbsp;·&nbsp; Merged Duplicates Removed: {} &nbsp;·&nbsp; Disambiguated: {} &nbsp;·&nbsp; Manual BibTeX Edits: {} &nbsp;·&nbsp; Deleted: {} &nbsp;·&nbsp; Kept Original: {}) &nbsp;|&nbsp; Pending Unhandled: {}</div>"#,
+            errata_st.handled_total,
+            errata_st.field_fixed_cnt,
+            errata_st.upgraded_formal_cnt,
+            errata_st.merged_deleted_cnt,
+            errata_st.disambiguated_cnt,
+            errata_st.manual_bibtex_cnt,
+            errata_st.deleted_cnt,
+            errata_st.kept_original_cnt,
+            errata_st.unhandled_issue_cnt
+        )
+    } else {
+        format!(
+            r#"<div class="ok-box" style="margin-top:8px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;"><strong>阶段三人工勘误统计：</strong>已处理 {} 条（接受字段修正 {} 条 · 升级正式版 {} 条 · 合并剔除重复 {} 条 · 消歧采信 {} 条 · 手动替换原文 {} 条 · 确认删除 {} 条 · 确认保留原文 {} 条） &nbsp;|&nbsp; 待处理（默认保留原样）{} 条</div>"#,
+            errata_st.handled_total,
+            errata_st.field_fixed_cnt,
+            errata_st.upgraded_formal_cnt,
+            errata_st.merged_deleted_cnt,
+            errata_st.disambiguated_cnt,
+            errata_st.manual_bibtex_cnt,
+            errata_st.deleted_cnt,
+            errata_st.kept_original_cnt,
+            errata_st.unhandled_issue_cnt
+        )
+    };
+    summary_rows.push(errata_banner_html);
+
+    let tex_impact = compute_tex_citation_impact(&snap.entries);
+    if !tex_impact.key_replacements.is_empty()
+        || !tex_impact.unmapped_deletions.is_empty()
+        || tex_impact.same_key_merges_count > 0
+    {
+        let mut items_html = String::new();
+        for (ord, old_k, new_k) in &tex_impact.key_replacements {
+            if en {
+                items_html.push_str(&format!(
+                    r#"<li><code>#{:02}</code> Replace <code>\cite{{{}}}</code> &rarr; <strong><code>\cite{{{}}}</code></strong> in <code>.tex</code></li>"#,
+                    ord,
+                    html_escape(old_k),
+                    html_escape(new_k)
+                ));
+            } else {
+                items_html.push_str(&format!(
+                    r#"<li><code>#{:02}</code> 原引用键 <code>{}</code> 已合并移除 &rarr; 请在 <code>.tex</code> 正文中将 <code>\cite{{{}}}</code> 替换为 <strong><code>\cite{{{}}}</code></strong></li>"#,
+                    ord,
+                    html_escape(old_k),
+                    html_escape(old_k),
+                    html_escape(new_k)
+                ));
+            }
+        }
+        for (ord, del_k) in &tex_impact.unmapped_deletions {
+            if en {
+                items_html.push_str(&format!(
+                    r#"<li><code>#{:02}</code> Entry <code>{}</code> deleted without replacement &rarr; remove <code>\cite{{{}}}</code> in <code>.tex</code></li>"#,
+                    ord,
+                    html_escape(del_k),
+                    html_escape(del_k)
+                ));
+            } else {
+                items_html.push_str(&format!(
+                    r#"<li><code>#{:02}</code> 条目 <code>{}</code> 已从 <code>.bib</code> 删除（无替代项） &rarr; 请检查并移除 <code>.tex</code> 中的 <code>\cite{{{}}}</code></li>"#,
+                    ord,
+                    html_escape(del_k),
+                    html_escape(del_k)
+                ));
+            }
+        }
+        if tex_impact.same_key_merges_count > 0 {
+            if en {
+                items_html.push_str(&format!(
+                    r#"<li style="color:#15803D;">{} duplicate merge(s) shared an identical <code>BibKey</code> &mdash; no <code>.tex</code> modification required.</li>"#,
+                    tex_impact.same_key_merges_count
+                ));
+            } else {
+                items_html.push_str(&format!(
+                    r#"<li style="color:#15803D;">另有 {} 条同名 <code>BibKey</code> 重复项合并：保留键名未变，<code>.tex</code> 正文无需修改。</li>"#,
+                    tex_impact.same_key_merges_count
+                ));
+            }
+        }
+        let hdr = if en {
+            "LaTeX (.tex) Citation Key Update Checklist (Prevent Missing \\cite References):"
+        } else {
+            "LaTeX (.tex) 正文引用键同步修改清单（避免删除合并条目后编译出现 [?] 引用缺失）："
+        };
+        summary_rows.push(format!(
+            r#"<div class="ok-box" style="margin-top:8px;border-left:3.5px solid #D97706;background:#FFFBEB;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;"><strong>{}</strong><ul style="margin:4px 0 0 18px;padding:0;">{}</ul></div>"#,
+            hdr, items_html
+        ));
+    }
+
     let issue_entries: Vec<&EntryVerificationResult> = snap
         .entries
         .iter()
-        .filter(|e| e.eval_bucket != EvaluationBucket::Pass)
+        .filter(|e| e.eval_bucket != EvaluationBucket::Pass || e.errata_state.handled)
         .collect();
     let pass_entries: Vec<&EntryVerificationResult> = snap
         .entries
         .iter()
-        .filter(|e| e.eval_bucket == EvaluationBucket::Pass)
+        .filter(|e| {
+            e.eval_bucket == EvaluationBucket::Pass
+                && !matches!(
+                    e.errata_state.mode.as_str(),
+                    "DELETE_ENTRY" | "MERGE_DUPLICATE_DELETE"
+                )
+        })
         .collect();
 
     let mut issues_html = String::new();
@@ -1828,9 +1940,9 @@ pub fn render_vector_pdf_bytes(snap: &RunReportSnapshot) -> Result<Vec<u8>> {
         ),
         (
             if en {
-                "NOT FOUND / UNVERIFIED"
+                "UNFOUND / NOT INDEXED"
             } else {
-                "未检索到/疑似不存在"
+                "暂未检出出处"
             },
             st.not_found_cnt,
             (0.38, 0.38, 0.42),
@@ -1908,6 +2020,142 @@ pub fn render_vector_pdf_bytes(snap: &RunReportSnapshot) -> Result<Vec<u8>> {
         cur_y -= 12.5;
     }
 
+    let errata_st = compute_errata_process_stats(&snap.entries);
+    let errata_line = if en {
+        format!(
+            "Stage-3 Human Errata: Handled {}  (Field Fixes: {} | Upgraded Formal: {} | Merged Dups Removed: {} | Disambiguated: {} | Manual BibTeX: {} | Deleted: {} | Kept Original: {})  |  Unhandled: {}",
+            errata_st.handled_total,
+            errata_st.field_fixed_cnt,
+            errata_st.upgraded_formal_cnt,
+            errata_st.merged_deleted_cnt,
+            errata_st.disambiguated_cnt,
+            errata_st.manual_bibtex_cnt,
+            errata_st.deleted_cnt,
+            errata_st.kept_original_cnt,
+            errata_st.unhandled_issue_cnt
+        )
+    } else {
+        format!(
+            "阶段三人工勘误统计: 已处理 {} 条（接受字段修正 {} · 升级正式版 {} · 合并剔除重复 {} · 消歧采信 {} · 手动替换原文 {} · 确认删除 {} · 保留原文 {}） | 未操作 {} 条",
+            errata_st.handled_total,
+            errata_st.field_fixed_cnt,
+            errata_st.upgraded_formal_cnt,
+            errata_st.merged_deleted_cnt,
+            errata_st.disambiguated_cnt,
+            errata_st.manual_bibtex_cnt,
+            errata_st.deleted_cnt,
+            errata_st.kept_original_cnt,
+            errata_st.unhandled_issue_cnt
+        )
+    };
+    cur_y -= 3.0;
+    emit_wrapped(
+        &mut pages,
+        &mut cur_y,
+        &errata_line,
+        8.2,
+        true,
+        11.8,
+        0.0,
+        (0.00, 0.28, 0.67),
+        None,
+    );
+
+    let tex_impact = compute_tex_citation_impact(&snap.entries);
+    if !tex_impact.key_replacements.is_empty()
+        || !tex_impact.unmapped_deletions.is_empty()
+        || tex_impact.same_key_merges_count > 0
+    {
+        cur_y -= 4.0;
+        emit_wrapped(
+            &mut pages,
+            &mut cur_y,
+            if en {
+                "LaTeX (.tex) Citation Key Update Checklist (prevent undefined \\cite after .bib merge/deletion):"
+            } else {
+                "LaTeX (.tex) 正文引用键同步修改清单（合并/删除异名条目后请同步替换 .tex 中的 \\cite）："
+            },
+            8.4,
+            true,
+            12.0,
+            0.0,
+            (0.76, 0.35, 0.02),
+            None,
+        );
+        for (ord, old_k, new_k) in &tex_impact.key_replacements {
+            let line = if en {
+                format!(
+                    "• #{:02}  Replace \\cite{{{}}}  ->  \\cite{{{}}}  in .tex",
+                    ord, old_k, new_k
+                )
+            } else {
+                format!(
+                    "• #{:02}  原键 {} 已合并移除  ->  请在 .tex 中将 \\cite{{{}}} 替换为 \\cite{{{}}}",
+                    ord, old_k, old_k, new_k
+                )
+            };
+            emit_wrapped(
+                &mut pages,
+                &mut cur_y,
+                &line,
+                8.1,
+                false,
+                11.2,
+                8.0,
+                (0.76, 0.35, 0.02),
+                None,
+            );
+        }
+        for (ord, del_k) in &tex_impact.unmapped_deletions {
+            let line = if en {
+                format!(
+                    "• #{:02}  Entry `{}` deleted without replacement  ->  remove \\cite{{{}}} in .tex",
+                    ord, del_k, del_k
+                )
+            } else {
+                format!(
+                    "• #{:02}  条目 `{}` 已从 .bib 删除（无替代项）  ->  请检查并移除 .tex 中的 \\cite{{{}}}",
+                    ord, del_k, del_k
+                )
+            };
+            emit_wrapped(
+                &mut pages,
+                &mut cur_y,
+                &line,
+                8.1,
+                false,
+                11.2,
+                8.0,
+                (0.82, 0.08, 0.25),
+                None,
+            );
+        }
+        if tex_impact.same_key_merges_count > 0 {
+            let same_line = if en {
+                format!(
+                    "• {} duplicate merge(s) had identical BibKeys — no .tex changes needed.",
+                    tex_impact.same_key_merges_count
+                )
+            } else {
+                format!(
+                    "• 另有 {} 条同名 BibKey 重复项合并：保留键名相同，.tex 正文无需修改。",
+                    tex_impact.same_key_merges_count
+                )
+            };
+            emit_wrapped(
+                &mut pages,
+                &mut cur_y,
+                &same_line,
+                8.0,
+                false,
+                11.0,
+                8.0,
+                (0.10, 0.45, 0.22),
+                None,
+            );
+        }
+    }
+
     cur_y -= 6.0;
     pages.last_mut().unwrap().ops.push(PdfDrawOp::Line {
         x1: MARGIN_X,
@@ -1920,17 +2168,23 @@ pub fn render_vector_pdf_bytes(snap: &RunReportSnapshot) -> Result<Vec<u8>> {
     cur_y -= 8.0;
 
     // =========================================================================
-    // SECTION 02: ACTIONABLE ISSUES (With Link + Specific Problem Only)
+    // SECTION 02: ACTIONABLE ISSUES & HUMAN ERRATA LOG
     // =========================================================================
     let issue_entries: Vec<&EntryVerificationResult> = snap
         .entries
         .iter()
-        .filter(|e| e.eval_bucket != EvaluationBucket::Pass)
+        .filter(|e| e.eval_bucket != EvaluationBucket::Pass || e.errata_state.handled)
         .collect();
     let pass_entries: Vec<&EntryVerificationResult> = snap
         .entries
         .iter()
-        .filter(|e| e.eval_bucket == EvaluationBucket::Pass)
+        .filter(|e| {
+            e.eval_bucket == EvaluationBucket::Pass
+                && !matches!(
+                    e.errata_state.mode.as_str(),
+                    "DELETE_ENTRY" | "MERGE_DUPLICATE_DELETE"
+                )
+        })
         .collect();
 
     emit_wrapped(
@@ -1973,7 +2227,10 @@ pub fn render_vector_pdf_bytes(snap: &RunReportSnapshot) -> Result<Vec<u8>> {
             ensure_space(&mut pages, &mut cur_y, est_h.min(95.0));
 
             let badge = entry_issue_badge_label(e, en);
-            let is_blue_bucket = e.eval_bucket == EvaluationBucket::VersionOrDuplicate;
+            let is_blue_bucket = matches!(
+                e.eval_bucket,
+                EvaluationBucket::FormalUpgrade | EvaluationBucket::Duplicate
+            );
             let accent_rgb = if is_blue_bucket {
                 (0.00, 0.28, 0.67)
             } else {
@@ -3081,6 +3338,7 @@ mod v050_report_tests {
             conflicts: Vec::new(),
             evidence: Vec::new(),
             attempts: Vec::new(),
+            errata_state: EntryErrataState::default(),
         };
 
         let probs_en = collect_entry_problem_lines(&entry, true);
@@ -3136,5 +3394,70 @@ mod v050_report_tests {
         );
         let pdf_en = render_vector_pdf_bytes(&snap).unwrap();
         assert!(pdf_en.starts_with(b"%PDF-1.5"));
+
+        // Verify `.tex` `\cite` key replacement checklist distinguishes different-key vs identical-key duplicate merges!
+        let mut kept = snap.entries[0].clone();
+        kept.entry_id = "run_1:1".to_string();
+        kept.ordinal = 1;
+        kept.bibkey = "starnini2027opinion".to_string();
+        kept.errata_state = EntryErrataState {
+            handled: true,
+            mode: "KEEP_ORIGINAL".to_string(),
+            ..Default::default()
+        };
+
+        let mut merged_diff_key = kept.clone();
+        merged_diff_key.entry_id = "run_1:2".to_string();
+        merged_diff_key.ordinal = 2;
+        merged_diff_key.bibkey = "starnini2025opinion".to_string();
+        merged_diff_key.errata_state = EntryErrataState {
+            handled: true,
+            mode: "MERGE_DUPLICATE_DELETE".to_string(),
+            merged_into_bibkey: Some("starnini2027opinion".to_string()),
+            ..Default::default()
+        };
+
+        let mut merged_same_key = kept.clone();
+        merged_same_key.entry_id = "run_1:3".to_string();
+        merged_same_key.ordinal = 3;
+        merged_same_key.bibkey = "starnini2027opinion".to_string();
+        merged_same_key.errata_state = EntryErrataState {
+            handled: true,
+            mode: "MERGE_DUPLICATE_DELETE".to_string(),
+            merged_into_bibkey: Some("starnini2027opinion".to_string()),
+            ..Default::default()
+        };
+
+        let all_three = vec![kept, merged_diff_key, merged_same_key];
+        let impact = compute_tex_citation_impact(&all_three);
+        assert_eq!(
+            impact.key_replacements,
+            vec![(
+                2,
+                "starnini2025opinion".to_string(),
+                "starnini2027opinion".to_string()
+            )]
+        );
+        assert_eq!(impact.same_key_merges_count, 1);
+
+        let mut snap_merge_en = snap.clone();
+        snap_merge_en.entries = all_three.clone();
+        let html_merge_en = render_swiss_summary_print_html(&snap_merge_en).unwrap();
+        assert!(html_merge_en.contains("starnini2025opinion"));
+        assert!(html_merge_en.contains("starnini2027opinion"));
+        assert!(
+            !html_merge_en.chars().any(is_cjk_glyph),
+            "English merge checklist leaked CJK!"
+        );
+
+        let mut snap_merge_zh = snap;
+        snap_merge_zh.overview.language = "zh-CN".to_string();
+        snap_merge_zh.entries = all_three;
+        let html_merge_zh = render_swiss_summary_print_html(&snap_merge_zh).unwrap();
+        assert!(html_merge_zh.contains("正文引用键同步修改清单"));
+        assert!(html_merge_zh.contains("starnini2025opinion"));
+        assert!(html_merge_zh.contains("同名 <code>BibKey</code> 重复项合并"));
+        let pdf_zh = render_vector_pdf_bytes(&snap_merge_zh).unwrap();
+        assert!(pdf_zh.starts_with(b"%PDF-1.5"));
     }
 }

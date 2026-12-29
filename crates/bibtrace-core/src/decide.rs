@@ -198,14 +198,11 @@ pub fn compute_verdict(
 pub fn derive_eval_bucket(
     primary_status: PrimaryStatus,
     existence: ExistenceStatus,
-    review_state: ReviewState,
+    _review_state: ReviewState,
     has_missing_required: bool,
     has_field_errors: bool,
     recovered_title_from_id: bool,
 ) -> EvaluationBucket {
-    if matches!(review_state, ReviewState::Accepted | ReviewState::KeptOriginal) {
-        return EvaluationBucket::Pass;
-    }
     match primary_status {
         PrimaryStatus::ParseError
         | PrimaryStatus::CheckFailed
@@ -220,7 +217,7 @@ pub fn derive_eval_bucket(
                 EvaluationBucket::Pass
             }
         }
-        PrimaryStatus::UpdateAvailable => EvaluationBucket::VersionOrDuplicate,
+        PrimaryStatus::UpdateAvailable => EvaluationBucket::FormalUpgrade,
         PrimaryStatus::Unverified => match existence {
             ExistenceStatus::NotFound | ExistenceStatus::InsufficientInput => {
                 EvaluationBucket::NotFound

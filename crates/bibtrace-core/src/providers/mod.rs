@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 use url::Url;
 
-pub const ADAPTER_VERSION: &str = "v2.5";
+pub const ADAPTER_VERSION: &str = "v2.6";
 
 #[derive(Debug, Clone)]
 pub struct ProviderCallOutcome {
@@ -49,7 +49,12 @@ impl ProviderCallOutcome {
 /// Allowed outbound domains for BibTrace academic metadata adapters (Anti-SSRF allowlist, Sec 9.3, A14).
 const ALLOWED_HOSTS: &[&str] = &[
     "api.crossref.org",
+    "data.crossref.org",
     "api.datacite.org",
+    "data.datacite.org",
+    "citation.crosscite.org",
+    "doi.org",
+    "dx.doi.org",
     "dblp.org",
     "api.openalex.org",
     "export.arxiv.org",
@@ -149,6 +154,7 @@ impl ProviderRateLimiters {
         let specs: &[(&str, u64)] = &[
             ("arxiv", 3050),            // arXiv ToU: >= 3s single connection
             ("crossref", 95),           // ~10.5 req/s (official polite limit: 50 req/s)
+            ("doi_org", 140),           // ~7 req/s official DOI content negotiation
             ("datacite", 160),          // ~6 req/s
             ("dblp", 260),              // ~3.8 req/s polite spacing
             ("openalex", 105),          // ~9.5 req/s (official limit: 10 req/s)
@@ -301,6 +307,13 @@ pub fn extract_arxiv_from_doi(doi: &str) -> Option<(String, Option<String>)> {
 pub fn is_preprint_doi(doi: &str) -> bool {
     let d = doi.trim().to_ascii_lowercase();
     if d.starts_with("10.48550/arxiv.")
+        || d.starts_with("10.5281/zenodo.")
+        || d.starts_with("10.6084/")
+        || d.starts_with("10.17605/osf.io/")
+        || d.starts_with("10.5061/dryad.")
+        || d.starts_with("10.7910/dvn/")
+        || d.starts_with("10.17632/")
+        || d.starts_with("10.3929/ethz-")
         || d.starts_with("10.21203/rs.")
         || d.starts_with("10.26434/chemrxiv")
         || d.starts_with("10.20944/preprints")
@@ -325,7 +338,8 @@ pub fn is_preprint_doi(doi: &str) -> bool {
     false
 }
 
-/// Unified preprint container/server venue detector (`arXiv`, `arXiv.org`, `CoRR`, `bioRxiv`, `medRxiv`, `SSRN`, etc.).
+/// Unified preprint & open-archive repository detector (`arXiv`, `bioRxiv`, `SSRN`, `Zenodo`, `Figshare`, `OSF`, `HAL`, institutional OA portals).
+/// Ensures open data/code archives and self-archived institutional mirrors NEVER masquerade as formal peer-reviewed upgrades!
 pub fn is_preprint_venue_name(venue: &str) -> bool {
     let v = venue.trim().to_ascii_lowercase();
     if v.is_empty() {
@@ -350,14 +364,35 @@ pub fn is_preprint_venue_name(venue: &str) -> bool {
             | "engrxiv"
             | "eartharxiv"
             | "osf preprints"
+            | "osf"
             | "authorea"
             | "scielo preprints"
+            | "zenodo"
+            | "figshare"
+            | "dryad"
+            | "dataverse"
+            | "harvard dataverse"
+            | "mendeley data"
+            | "hal"
     ) || v.starts_with("arxiv preprint")
         || v.starts_with("arxiv:")
         || v.contains("arxiv.org")
         || v.contains("biorxiv")
         || v.contains("medrxiv")
         || v.contains("chemrxiv")
+        || v.starts_with("zenodo (")
+        || v.starts_with("zenodo ")
+        || v.starts_with("figshare")
+        || v.starts_with("hal (")
+        || v.starts_with("hal-")
+        || v.starts_with("repec:")
+        || v.contains("research papers in economics")
+        || v.starts_with("publication server")
+        || v.starts_with("eprints ")
+        || v.contains("research portal")
+        || v.starts_with("elib (")
+        || v == "max planck digital library"
+        || v.starts_with("mpg edoc")
 }
 
 /// Infers fine-grained academic venue track (`Main`, `Findings`, `Workshop`, `Extended Abstracts`, `Demo`, `Journal`)

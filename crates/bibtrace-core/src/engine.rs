@@ -1,9 +1,11 @@
 use crate::decide::{compute_verdict, derive_eval_bucket};
+use crate::errata::{render_entry_corrected_bibtex, render_full_corrected_bib_file};
 use crate::events::{make_event, EventHub};
 use crate::ingest::{parse_bibtex_bytes, ParsedBibEntry};
 use crate::llm::{
     adjudicate_non_passing_entry_with_llm, adjudicate_not_found_with_llm_search,
-    load_active_llm_config, test_llm_endpoint, ActiveLlmRuntimeConfig,
+    enrich_bundle_via_live_web_search, load_active_llm_config, test_llm_endpoint,
+    ActiveLlmRuntimeConfig,
 };
 use crate::models::*;
 use crate::normalize::{detect_local_duplicates, normalize_parsed_entry, NormalizedEntryData};
@@ -77,6 +79,31 @@ pub struct ExportReportRequest {
     pub filter_description: Option<String>,
     #[serde(default)]
     pub language: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct ApplyErrataRequest {
+    pub run_id: String,
+    pub expected_revision: i64,
+    /// `"ENTRY"` or `"DUPLICATE_GROUP"`
+    pub target_type: String,
+    /// `entry_id` or `group_id`
+    pub target_id: String,
+    /// `"APPLY_FIELDS"` | `"KEEP_ORIGINAL"` | `"UPGRADE_FORMAL"` | `"SELECT_CANDIDATE"`
+    /// | `"DELETE_ENTRY"` | `"MANUAL_BIBTEX"` | `"MERGE_GROUP"` | `"KEEP_ALL_GROUP"` | `"RESET"`
+    pub mode: String,
+    #[serde(default)]
+    pub accepted_fields: Vec<String>,
+    pub target_version_id: Option<String>,
+    pub keep_entry_id: Option<String>,
+    pub custom_bibtex: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct ExportBibRequest {
+    pub run_id: String,
+    pub target_path: PathBuf,
 }
 
 impl BibTraceEngine {
@@ -1455,11 +1482,16 @@ impl BibTraceEngine {
             let tx = conn.transaction()?;
             Self::save_duplicate_groups_tx(&tx, run_id, &upgraded_groups)?;
 
-            // Any entry belonging to a confirmed same-version duplicate group (`DUPLICATE_VERSION`)
-            // gets an explicit peer annotation ("与 #X (bibkey) 重复引用") and moves into `VERSION_OR_DUPLICATE`!
+            // Any entry belonging to a confirmed duplicate/multi-version group (`DUPLICATE_VERSION`, `MULTIPLE_VERSIONS`, `DUPLICATE_BIBKEY`, or remaining verified `LOCAL_SUSPECTED`)
+            // gets an explicit peer annotation and moves into the dedicated `DUPLICATE` bucket (so preprints whose formal edition is ALREADY in the same .bib file are handled once in Duplicates rather than double-prompted in Formal Upgrades)!
             for g in &upgraded_groups {
-                if g.group_kind == DuplicateGroupKind::DuplicateVersion
-                    && g.review_state != ReviewState::Rejected
+                if matches!(
+                    g.group_kind,
+                    DuplicateGroupKind::DuplicateVersion
+                        | DuplicateGroupKind::MultipleVersions
+                        | DuplicateGroupKind::DuplicateBibkey
+                        | DuplicateGroupKind::LocalSuspected
+                ) && g.review_state != ReviewState::Rejected
                 {
                     for m in &g.members {
                         let peers: Vec<String> = g
@@ -1488,7 +1520,7 @@ impl BibTraceEngine {
 
                         tx.execute(
                             "UPDATE entries
-                             SET eval_bucket = CASE WHEN eval_bucket = 'PASS' AND adjudicated_by != 'HUMAN' THEN 'VERSION_OR_DUPLICATE' ELSE eval_bucket END,
+                             SET eval_bucket = CASE WHEN eval_bucket IN ('PASS', 'FORMAL_UPGRADE', 'VERSION_OR_DUPLICATE') THEN 'DUPLICATE' ELSE eval_bucket END,
                                  tags_json = ?1,
                                  recommended_actions_json = ?2
                              WHERE entry_id = ?3",
@@ -1645,18 +1677,38 @@ impl BibTraceEngine {
                 match req.action.as_str() {
                     "ACCEPT_RECOMMENDED" => {
                         let chosen = req.selected_value.clone().or(pref_vid).or(cited_vid);
+                        let st_obj = EntryErrataState {
+                            handled: true,
+                            mode: "UPGRADE_FORMAL".to_string(),
+                            accepted_fields: Vec::new(),
+                            target_version_id: chosen.clone(),
+                            merged_into_bibkey: None,
+                            custom_bibtex: None,
+                            note: req.rationale.clone(),
+                            updated_at: Some(now.clone()),
+                        };
                         tx.execute(
                             "UPDATE entries SET review_state = 'ACCEPTED', human_choice_id = ?1, needs_review = 0,
-                             evidence_basis_changed = 0, adjudicated_by = 'HUMAN', eval_bucket = 'PASS', updated_at = ?2 WHERE entry_id = ?3",
-                            params![chosen, now, eid],
+                             evidence_basis_changed = 0, adjudicated_by = 'HUMAN', errata_state_json = ?2, updated_at = ?3 WHERE entry_id = ?4",
+                            params![chosen, serde_json::to_string(&st_obj)?, now, eid],
                         )?;
                         new_state_val = serde_json::json!({ "review_state": "ACCEPTED", "human_choice_id": chosen, "adjudicated_by": "HUMAN" });
                     }
                     "KEEP_ORIGINAL" => {
+                        let st_obj = EntryErrataState {
+                            handled: true,
+                            mode: "KEEP_ORIGINAL".to_string(),
+                            accepted_fields: Vec::new(),
+                            target_version_id: cited_vid.clone(),
+                            merged_into_bibkey: None,
+                            custom_bibtex: None,
+                            note: req.rationale.clone(),
+                            updated_at: Some(now.clone()),
+                        };
                         tx.execute(
                             "UPDATE entries SET review_state = 'KEPT_ORIGINAL', human_choice_id = ?1, needs_review = 0,
-                             evidence_basis_changed = 0, adjudicated_by = 'HUMAN', eval_bucket = 'PASS', updated_at = ?2 WHERE entry_id = ?3",
-                            params![cited_vid, now, eid],
+                             evidence_basis_changed = 0, adjudicated_by = 'HUMAN', errata_state_json = ?2, updated_at = ?3 WHERE entry_id = ?4",
+                            params![cited_vid, serde_json::to_string(&st_obj)?, now, eid],
                         )?;
                         new_state_val = serde_json::json!({ "review_state": "KEPT_ORIGINAL", "human_choice_id": cited_vid, "adjudicated_by": "HUMAN" });
                     }
@@ -1683,7 +1735,6 @@ impl BibTraceEngine {
                             "UPDATE entries SET review_state = ?1, human_choice_id = COALESCE(?2, human_choice_id),
                              needs_review = ?3, evidence_basis_changed = 0,
                              adjudicated_by = CASE WHEN ?3 = 0 THEN 'HUMAN' ELSE adjudicated_by END,
-                             eval_bucket = CASE WHEN ?3 = 0 THEN 'PASS' ELSE eval_bucket END,
                              updated_at = ?4 WHERE entry_id = ?5",
                             params![
                                 next_rstate,
@@ -1716,15 +1767,19 @@ impl BibTraceEngine {
                     "UNDO" => {
                         tx.execute(
                             "UPDATE entries SET review_state = 'PENDING', human_choice_id = NULL, needs_review = 1,
+                             errata_state_json = '{}',
                              adjudicated_by = CASE WHEN tags_json LIKE '%LLM_ASSISTED%' THEN 'LLM' ELSE 'RULE' END,
-                             eval_bucket = CASE primary_status
-                                WHEN 'PASS' THEN 'PASS'
-                                WHEN 'UPDATE_AVAILABLE' THEN 'VERSION_OR_DUPLICATE'
-                                WHEN 'ERROR' THEN 'FIELD_ISSUE'
-                                WHEN 'INCOMPLETE' THEN 'FIELD_ISSUE'
-                                WHEN 'REVIEW' THEN 'AMBIGUOUS'
-                                WHEN 'UNVERIFIED' THEN 'NOT_FOUND'
-                                ELSE 'SYSTEM_ERROR' END,
+                             eval_bucket = CASE
+                                WHEN tags_json LIKE '%DUPLICATE_ENTRY%' THEN 'DUPLICATE'
+                                ELSE CASE primary_status
+                                    WHEN 'PASS' THEN 'PASS'
+                                    WHEN 'UPDATE_AVAILABLE' THEN 'FORMAL_UPGRADE'
+                                    WHEN 'ERROR' THEN 'FIELD_ISSUE'
+                                    WHEN 'INCOMPLETE' THEN 'FIELD_ISSUE'
+                                    WHEN 'REVIEW' THEN 'AMBIGUOUS'
+                                    WHEN 'UNVERIFIED' THEN 'NOT_FOUND'
+                                    ELSE 'SYSTEM_ERROR' END
+                                END,
                              updated_at = ?1 WHERE entry_id = ?2",
                             params![now, eid],
                         )?;
@@ -1825,6 +1880,336 @@ impl BibTraceEngine {
             )
             .optional()?;
         Ok(exact.unwrap_or_else(|| cid.to_string()))
+    }
+
+    /// Stage-3 Interactive Errata handler: records field-level acceptance, formal upgrade, candidate selection,
+    /// entry deletion, duplicate-group consolidation, or direct manual LaTeX/BibTeX replacement.
+    pub fn apply_errata(&self, req: ApplyErrataRequest) -> Result<RunOverview> {
+        let new_rev = self.storage.with_conn(|conn| {
+            let tx = conn.transaction()?;
+            let cur_rev: i64 = tx.query_row(
+                "SELECT current_revision FROM runs WHERE run_id = ?1",
+                params![req.run_id],
+                |r| r.get(0),
+            )?;
+            if req.expected_revision > 0 && cur_rev != req.expected_revision {
+                return Err(anyhow!(
+                    "REVISION_CONFLICT: Expected revision {}, but run is currently at revision {}",
+                    req.expected_revision,
+                    cur_rev
+                ));
+            }
+            let next_rev = cur_rev + 1;
+            let now = Utc::now().to_rfc3339();
+
+            let mut touched_entry_id: Option<String> = None;
+
+            if req.target_type == "ENTRY" {
+                let eid = req.target_id.clone();
+                touched_entry_id = Some(eid.clone());
+                let prev_json: String = tx
+                    .query_row(
+                        "SELECT errata_state_json FROM entries WHERE entry_id = ?1",
+                        params![eid],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or_else(|_| "{}".to_string());
+
+                let is_reset = req.mode == "RESET";
+                let next_errata = if is_reset {
+                    EntryErrataState::default()
+                } else {
+                    EntryErrataState {
+                        handled: true,
+                        mode: req.mode.clone(),
+                        accepted_fields: req.accepted_fields.clone(),
+                        target_version_id: req.target_version_id.clone(),
+                        merged_into_bibkey: None,
+                        custom_bibtex: req.custom_bibtex.clone(),
+                        note: req.note.clone(),
+                        updated_at: Some(now.clone()),
+                    }
+                };
+
+                let next_rstate = if is_reset {
+                    "PENDING"
+                } else if req.mode == "KEEP_ORIGINAL" {
+                    "KEPT_ORIGINAL"
+                } else if req.mode == "DELETE_ENTRY" {
+                    "REJECTED"
+                } else {
+                    "ACCEPTED"
+                };
+
+                tx.execute(
+                    "UPDATE entries
+                     SET errata_state_json = ?1,
+                         review_state = ?2,
+                         human_choice_id = ?3,
+                         needs_review = ?4,
+                         evidence_basis_changed = 0,
+                         adjudicated_by = CASE WHEN ?5 = 1 THEN 'HUMAN'
+                                               WHEN tags_json LIKE '%LLM_ASSISTED%' THEN 'LLM'
+                                               ELSE 'RULE' END,
+                         updated_at = ?6
+                     WHERE entry_id = ?7",
+                    params![
+                        serde_json::to_string(&next_errata)?,
+                        next_rstate,
+                        req.target_version_id,
+                        i32::from(is_reset),
+                        i32::from(!is_reset),
+                        now,
+                        eid
+                    ],
+                )?;
+
+                tx.execute(
+                    "INSERT INTO decisions
+                     (decision_id, run_id, revision, target_type, target_id, entry_id, conflict_id, action, actor,
+                      previous_state_json, new_state_json, selected_value, rationale, evidence_snapshot_hash, undone, created_at)
+                     VALUES (?1, ?2, ?3, 'ENTRY', ?4, ?4, NULL, ?5, 'local_user', ?6, ?7, ?8, ?9, NULL, 0, ?10)",
+                    params![
+                        Uuid::new_v4().to_string(),
+                        req.run_id,
+                        next_rev,
+                        eid,
+                        format!("ERRATA_{}", req.mode),
+                        prev_json,
+                        serde_json::to_string(&next_errata)?,
+                        req.target_version_id,
+                        req.note,
+                        now,
+                    ],
+                )?;
+            } else if req.target_type == "DUPLICATE_GROUP" {
+                let gid = req.target_id.clone();
+                let mut mstmt = tx.prepare(
+                    "SELECT entry_id, bibkey FROM duplicate_members WHERE group_id = ?1 ORDER BY ordinal ASC",
+                )?;
+                let members: Vec<(String, String)> = mstmt
+                    .query_map(params![gid], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .filter_map(|r| r.ok())
+                    .collect();
+
+                let rec_keep: Option<String> = tx
+                    .query_row(
+                        "SELECT recommended_keep_entry_id FROM duplicate_groups WHERE group_id = ?1",
+                        params![gid],
+                        |r| r.get(0),
+                    )
+                    .ok()
+                    .flatten();
+
+                match req.mode.as_str() {
+                    "MERGE_GROUP" => {
+                        let chosen_keep = req
+                            .keep_entry_id
+                            .clone()
+                            .or(rec_keep)
+                            .or_else(|| members.first().map(|m| m.0.clone()));
+                        let kept_bibkey = chosen_keep
+                            .as_ref()
+                            .and_then(|kid| members.iter().find(|(id, _)| id == kid))
+                            .map(|(_, bk)| bk.clone())
+                            .unwrap_or_default();
+
+                        tx.execute(
+                            "UPDATE duplicate_groups SET review_state = 'ACCEPTED', kept_entry_id = ?1 WHERE group_id = ?2",
+                            params![chosen_keep, gid],
+                        )?;
+
+                        for (meid, _) in &members {
+                            let existing_json: String = tx
+                                .query_row(
+                                    "SELECT errata_state_json FROM entries WHERE entry_id = ?1",
+                                    params![meid],
+                                    |r| r.get(0),
+                                )
+                                .unwrap_or_else(|_| "{}".to_string());
+                            let mut cur_st: EntryErrataState =
+                                serde_json::from_str(&existing_json).unwrap_or_default();
+
+                            if Some(meid) == chosen_keep.as_ref() {
+                                // Preserve any field fix or manual BibTeX edit on the kept entry!
+                                if !cur_st.handled
+                                    || cur_st.mode.is_empty()
+                                    || cur_st.mode == "NONE"
+                                    || cur_st.mode == "MERGE_DUPLICATE_DELETE"
+                                {
+                                    cur_st = EntryErrataState {
+                                        handled: true,
+                                        mode: "KEEP_ORIGINAL".to_string(),
+                                        accepted_fields: Vec::new(),
+                                        target_version_id: None,
+                                        merged_into_bibkey: None,
+                                        custom_bibtex: None,
+                                        note: req.note.clone(),
+                                        updated_at: Some(now.clone()),
+                                    };
+                                }
+                                tx.execute(
+                                    "UPDATE entries SET errata_state_json = ?1, review_state = 'ACCEPTED',
+                                     needs_review = 0, adjudicated_by = 'HUMAN', updated_at = ?2 WHERE entry_id = ?3",
+                                    params![serde_json::to_string(&cur_st)?, now, meid],
+                                )?;
+                            } else {
+                                let del_st = EntryErrataState {
+                                    handled: true,
+                                    mode: "MERGE_DUPLICATE_DELETE".to_string(),
+                                    accepted_fields: Vec::new(),
+                                    target_version_id: None,
+                                    merged_into_bibkey: Some(kept_bibkey.clone()),
+                                    custom_bibtex: None,
+                                    note: req.note.clone(),
+                                    updated_at: Some(now.clone()),
+                                };
+                                tx.execute(
+                                    "UPDATE entries SET errata_state_json = ?1, review_state = 'ACCEPTED',
+                                     needs_review = 0, adjudicated_by = 'HUMAN', updated_at = ?2 WHERE entry_id = ?3",
+                                    params![serde_json::to_string(&del_st)?, now, meid],
+                                )?;
+                            }
+                        }
+                    }
+                    "KEEP_ALL_GROUP" => {
+                        tx.execute(
+                            "UPDATE duplicate_groups SET review_state = 'REJECTED', kept_entry_id = NULL WHERE group_id = ?1",
+                            params![gid],
+                        )?;
+                        for (meid, _) in &members {
+                            let keep_st = EntryErrataState {
+                                handled: true,
+                                mode: "KEEP_ORIGINAL".to_string(),
+                                accepted_fields: Vec::new(),
+                                target_version_id: None,
+                                merged_into_bibkey: None,
+                                custom_bibtex: None,
+                                note: req.note.clone(),
+                                updated_at: Some(now.clone()),
+                            };
+                            tx.execute(
+                                "UPDATE entries SET errata_state_json = ?1, review_state = 'KEPT_ORIGINAL',
+                                 needs_review = 0, adjudicated_by = 'HUMAN', updated_at = ?2 WHERE entry_id = ?3",
+                                params![serde_json::to_string(&keep_st)?, now, meid],
+                            )?;
+                        }
+                    }
+                    "RESET" => {
+                        tx.execute(
+                            "UPDATE duplicate_groups SET review_state = 'PENDING', kept_entry_id = NULL WHERE group_id = ?1",
+                            params![gid],
+                        )?;
+                        for (meid, _) in &members {
+                            tx.execute(
+                                "UPDATE entries SET errata_state_json = '{}', review_state = 'PENDING',
+                                 needs_review = 1, updated_at = ?1 WHERE entry_id = ?2",
+                                params![now, meid],
+                            )?;
+                        }
+                    }
+                    _ => {}
+                }
+
+                tx.execute(
+                    "INSERT INTO decisions
+                     (decision_id, run_id, revision, target_type, target_id, entry_id, conflict_id, action, actor,
+                      previous_state_json, new_state_json, selected_value, rationale, evidence_snapshot_hash, undone, created_at)
+                     VALUES (?1, ?2, ?3, 'DUPLICATE_GROUP', ?4, NULL, NULL, ?5, 'local_user', '{}', ?6, ?7, ?8, NULL, 0, ?9)",
+                    params![
+                        Uuid::new_v4().to_string(),
+                        req.run_id,
+                        next_rev,
+                        gid,
+                        format!("ERRATA_{}", req.mode),
+                        serde_json::to_string(&serde_json::json!({
+                            "mode": req.mode,
+                            "keep_entry_id": req.keep_entry_id,
+                        }))?,
+                        req.keep_entry_id,
+                        req.note,
+                        now,
+                    ],
+                )?;
+            }
+
+            tx.execute(
+                "UPDATE runs SET current_revision = ?1, updated_at = ?2 WHERE run_id = ?3",
+                params![next_rev, now, req.run_id],
+            )?;
+
+            let counts = Self::recompute_counts_tx(&tx, &req.run_id)?;
+            let seq = Storage::next_event_seq(&tx, &req.run_id)?;
+            let ev = make_event(
+                seq,
+                &req.run_id,
+                next_rev,
+                "entry.revised",
+                touched_entry_id.as_deref(),
+                serde_json::json!({
+                    "action": req.mode,
+                    "target_id": req.target_id,
+                }),
+                counts,
+            );
+            Storage::append_event_tx(&tx, &ev)?;
+            tx.commit()?;
+            self.events.publish(ev);
+            Ok(next_rev)
+        })?;
+
+        self.freeze_current_snapshot(&req.run_id, new_rev, "HUMAN_ERRATA")?;
+        self.storage
+            .get_run_overview(&req.run_id)?
+            .ok_or_else(|| anyhow!("Run not found"))
+    }
+
+    /// Preview helper returning the live corrected BibTeX block for `entry_id` given an optional draft `EntryErrataState`.
+    pub fn preview_entry_bibtex(
+        &self,
+        entry_id: &str,
+        draft_override: Option<EntryErrataState>,
+    ) -> Result<Option<String>> {
+        let Some(mut entry) = self.get_entry(entry_id)? else {
+            return Ok(None);
+        };
+        if let Some(draft) = draft_override {
+            entry.errata_state = draft;
+        }
+        Ok(render_entry_corrected_bibtex(&entry))
+    }
+
+    /// Generates and atomically writes the Stage-3 corrected `.bib` file (`<name>_corrected.bib`),
+    /// preserving all `%` comments, `@string`, `@preamble`, untouched entries, and original `BibKey`s.
+    pub fn export_corrected_bib(&self, req: &ExportBibRequest) -> Result<String> {
+        let (raw_bytes, file_encoding): (Vec<u8>, String) =
+            self.storage.with_read_conn(|conn| {
+                conn.query_row(
+                    "SELECT raw_bytes, file_encoding FROM runs WHERE run_id = ?1",
+                    params![req.run_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(Into::into)
+            })?;
+        let entries = self.list_entries(&req.run_id)?;
+        let corrected_text = render_full_corrected_bib_file(&raw_bytes, &file_encoding, &entries)?;
+        atomic_write_export(&req.target_path, corrected_text.as_bytes(), false)?;
+        Ok(corrected_text)
+    }
+
+    /// Builds the corrected `.bib` string in memory (useful for browser/CLI preview or testing).
+    pub fn build_corrected_bib_string(&self, run_id: &str) -> Result<String> {
+        let (raw_bytes, file_encoding): (Vec<u8>, String) =
+            self.storage.with_read_conn(|conn| {
+                conn.query_row(
+                    "SELECT raw_bytes, file_encoding FROM runs WHERE run_id = ?1",
+                    params![run_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(Into::into)
+            })?;
+        let entries = self.list_entries(run_id)?;
+        render_full_corrected_bib_file(&raw_bytes, &file_encoding, &entries)
     }
 
     /// Exports PDF, standalone HTML, or JSON strictly from the frozen `(run_id, revision)` snapshot
@@ -1988,7 +2373,7 @@ impl BibTraceEngine {
                         missing_core_json, missing_optional_json, partial_fields_json,
                         incorrect_fields_json, disputed_fields_json, unknown_fields_json,
                         reason_codes_json, recommended_actions_json, tags_json,
-                        eval_bucket, adjudicated_by
+                        eval_bucket, adjudicated_by, errata_state_json
                  FROM entries WHERE run_id = ?1 ORDER BY ordinal ASC",
             )?;
 
@@ -2245,6 +2630,13 @@ impl BibTraceEngine {
         let rst_s: String = r.get(22)?;
         let eb_s: String = r.get(36)?;
         let adj_s: String = r.get(37)?;
+        let errata_raw: String = r.get::<_, Option<String>>(38)?.unwrap_or_else(|| "{}".to_string());
+        let tags: Vec<String> = serde_json::from_str(&r.get::<_, String>(35)?).unwrap_or_default();
+        let mut eval_bucket = serde_json::from_value(serde_json::Value::String(eb_s.clone()))
+            .unwrap_or(EvaluationBucket::SystemError);
+        if eb_s == "VERSION_OR_DUPLICATE" && tags.iter().any(|t| t == "DUPLICATE_ENTRY") {
+            eval_bucket = EvaluationBucket::Duplicate;
+        }
 
         Ok(EntryVerificationResult {
             entry_id: r.get(0)?,
@@ -2268,8 +2660,7 @@ impl BibTraceEngine {
                 .unwrap_or(CoverageStatus::NotApplicable),
             primary_status: serde_json::from_value(serde_json::Value::String(pst_s))
                 .unwrap_or(PrimaryStatus::Unverified),
-            eval_bucket: serde_json::from_value(serde_json::Value::String(eb_s))
-                .unwrap_or(EvaluationBucket::SystemError),
+            eval_bucket,
             adjudicated_by: serde_json::from_value(serde_json::Value::String(adj_s))
                 .unwrap_or(AdjudicatedBy::Rule),
             cited_version_id: r.get(17)?,
@@ -2291,13 +2682,14 @@ impl BibTraceEngine {
             unknown_fields: serde_json::from_str(&r.get::<_, String>(32)?).unwrap_or_default(),
             reason_codes: serde_json::from_str(&r.get::<_, String>(33)?).unwrap_or_default(),
             recommended_actions: serde_json::from_str(&r.get::<_, String>(34)?).unwrap_or_default(),
-            tags: serde_json::from_str(&r.get::<_, String>(35)?).unwrap_or_default(),
+            tags,
             versions: Vec::new(),
             version_links: Vec::new(),
             fields: Vec::new(),
             conflicts: Vec::new(),
             evidence: Vec::new(),
             attempts: Vec::new(),
+            errata_state: serde_json::from_str(&errata_raw).unwrap_or_default(),
         })
     }
 
@@ -2314,7 +2706,7 @@ impl BibTraceEngine {
                             missing_core_json, missing_optional_json, partial_fields_json,
                             incorrect_fields_json, disputed_fields_json, unknown_fields_json,
                             reason_codes_json, recommended_actions_json, tags_json,
-                            eval_bucket, adjudicated_by
+                            eval_bucket, adjudicated_by, errata_state_json
                      FROM entries WHERE entry_id = ?1",
                     params![entry_id],
                     Self::map_entry_base_row,
@@ -2524,10 +2916,10 @@ impl BibTraceEngine {
     pub fn list_duplicate_groups(&self, run_id: &str) -> Result<Vec<DuplicateGroupView>> {
         self.storage.with_read_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT group_id, group_kind, basis, recommended_keep_entry_id, field_diffs_json, review_state
+                "SELECT group_id, group_kind, basis, recommended_keep_entry_id, kept_entry_id, field_diffs_json, review_state
                  FROM duplicate_groups WHERE run_id = ?1 ORDER BY group_id ASC",
             )?;
-            let groups_raw: Vec<(String, String, String, Option<String>, String, String)> = stmt
+            let groups_raw: Vec<(String, String, String, Option<String>, Option<String>, String, String)> = stmt
                 .query_map(params![run_id], |r| {
                     Ok((
                         r.get(0)?,
@@ -2536,13 +2928,14 @@ impl BibTraceEngine {
                         r.get(3)?,
                         r.get(4)?,
                         r.get(5)?,
+                        r.get(6)?,
                     ))
                 })?
                 .filter_map(|r| r.ok())
                 .collect();
 
             let mut out = Vec::new();
-            for (gid, kind_s, basis, keep, diffs_s, rev_s) in groups_raw {
+            for (gid, kind_s, basis, keep, kept_id, diffs_s, rev_s) in groups_raw {
                 let mut mstmt = conn.prepare(
                     "SELECT dm.entry_id, dm.ordinal, dm.bibkey, dm.role, e.normalized_fields_json
                      FROM duplicate_members dm
@@ -2571,6 +2964,7 @@ impl BibTraceEngine {
                         .unwrap_or(DuplicateGroupKind::LocalSuspected),
                     basis,
                     recommended_keep_entry_id: keep,
+                    kept_entry_id: kept_id,
                     members,
                     field_diffs: serde_json::from_str(&diffs_s).unwrap_or_default(),
                     review_state: serde_json::from_value(serde_json::Value::String(rev_s))
@@ -2625,14 +3019,15 @@ impl BibTraceEngine {
         let now = Utc::now().to_rfc3339();
         for g in groups {
             tx.execute(
-                "INSERT INTO duplicate_groups (group_id, run_id, group_kind, basis, recommended_keep_entry_id, field_diffs_json, review_state, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO duplicate_groups (group_id, run_id, group_kind, basis, recommended_keep_entry_id, kept_entry_id, field_diffs_json, review_state, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     g.group_id,
                     run_id,
                     serde_json::to_value(g.group_kind)?.as_str().unwrap_or("LOCAL_SUSPECTED"),
                     g.basis,
                     g.recommended_keep_entry_id,
+                    g.kept_entry_id,
                     serde_json::to_string(&g.field_diffs)?,
                     serde_json::to_value(g.review_state)?.as_str().unwrap_or("PENDING"),
                     now,
@@ -2815,7 +3210,7 @@ async fn process_single_entry_pipeline(
     //          Every entry that did NOT pass Round 1 goes through LLM adjudication!
     // =========================================================================
     let round1_clean_pass = verdict.eval_bucket == EvaluationBucket::Pass
-        || (verdict.eval_bucket == EvaluationBucket::VersionOrDuplicate
+        || (verdict.eval_bucket == EvaluationBucket::FormalUpgrade
             && field_summary.incorrect_fields.is_empty()
             && field_summary.missing_core.is_empty()
             && field_summary.disputed_fields.is_empty()
@@ -2840,6 +3235,7 @@ async fn process_single_entry_pipeline(
                 bundle.recovered_title_from_id.is_some(),
                 frozen.required_fields.as_deref(),
                 r1_bucket,
+                &[],
                 &mut bundle.attempts,
                 backend,
                 llm_cfg,
@@ -2850,22 +3246,78 @@ async fn process_single_entry_pipeline(
             }
         }
 
-        // If Round 1 found 0 candidates OR all initial candidates were rejected as unrelated (`ExistenceStatus::NotFound`),
-        // invoke Round-2 LLM Live Web Search (`deepseek_web_search` / `enable_search` + query-rewrite DB re-retrieval)!
+        // ONLY invoke live web search (`POST /v1/tools/search` + DB query-rewrite) when Round 1 found 0 candidates
+        // OR all initial candidates were rejected as unrelated (`ExistenceStatus::NotFound`) — NEVER pollute
+        // already-matched entries with noisy web search results!
         if res.existence == ExistenceStatus::NotFound {
-            if adjudicate_not_found_with_llm_search(
+            let pre_cand_cnt = bundle.candidates.len();
+            let web_hits = enrich_bundle_via_live_web_search(
                 &inp.entry_id,
-                &inp.parsed.raw_entry_type,
-                &inp.parsed.raw_fields,
                 &inp.norm,
                 frozen,
                 &mut bundle,
-                &mut res,
-                &mut field_summary,
                 backend,
                 llm_cfg,
             )
-            .await
+            .await;
+
+            if bundle.candidates.len() > pre_cand_cnt {
+                res = resolve_entity_and_versions(&inp.entry_id, &inp.norm, &bundle);
+                let cited_v = res
+                    .cited_version_id
+                    .as_ref()
+                    .and_then(|cid| res.versions.iter().find(|v| &v.version_id == cid));
+                let pref_v = res
+                    .preferred_version_id
+                    .as_ref()
+                    .and_then(|pid| res.versions.iter().find(|v| &v.version_id == pid));
+                field_summary = verify_entry_fields(
+                    &inp.parsed.raw_fields,
+                    &inp.norm,
+                    cited_v,
+                    pref_v,
+                    &res.disputed_source_fields,
+                    bundle.recovered_title_from_id.is_some(),
+                    frozen.required_fields.as_deref(),
+                );
+                llm_touched = true;
+                if res.existence != ExistenceStatus::Confirmed
+                    || !field_summary.incorrect_fields.is_empty()
+                {
+                    let _ = adjudicate_non_passing_entry_with_llm(
+                        &inp.entry_id,
+                        &inp.parsed.raw_entry_type,
+                        &inp.parsed.raw_fields,
+                        &inp.norm,
+                        &mut res,
+                        &mut field_summary,
+                        bundle.recovered_title_from_id.is_some(),
+                        frozen.required_fields.as_deref(),
+                        EvaluationBucket::Ambiguous,
+                        &web_hits,
+                        &mut bundle.attempts,
+                        backend,
+                        llm_cfg,
+                    )
+                    .await;
+                }
+            }
+
+            if res.existence == ExistenceStatus::NotFound
+                && adjudicate_not_found_with_llm_search(
+                    &inp.entry_id,
+                    &inp.parsed.raw_entry_type,
+                    &inp.parsed.raw_fields,
+                    &inp.norm,
+                    frozen,
+                    &mut bundle,
+                    &mut res,
+                    &mut field_summary,
+                    &web_hits,
+                    backend,
+                    llm_cfg,
+                )
+                .await
             {
                 llm_touched = true;
             }
@@ -3001,5 +3453,6 @@ async fn process_single_entry_pipeline(
         conflicts: res.pre_conflicts,
         evidence: bundle.evidence,
         attempts: bundle.attempts,
+        errata_state: EntryErrataState::default(),
     }
 }

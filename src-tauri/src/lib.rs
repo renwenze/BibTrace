@@ -1,7 +1,8 @@
 use bibtrace_core::{
-    BibTraceEngine, DuplicateGroupView, EntryVerificationResult, ExportReportRequest,
-    HumanDecisionRecord, LlmSettingsView, ProviderStatusView, RecordDecisionRequest, RunEvent,
-    RunOverview, RunReportSnapshot, SaveLlmSettingsRequest, StartRunRequest,
+    ApplyErrataRequest, BibTraceEngine, DuplicateGroupView, EntryErrataState,
+    EntryVerificationResult, ExportBibRequest, ExportReportRequest, HumanDecisionRecord,
+    LlmSettingsView, ProviderStatusView, RecordDecisionRequest, RunEvent, RunOverview,
+    RunReportSnapshot, SaveLlmSettingsRequest, StartRunRequest,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -345,6 +346,46 @@ fn record_decision(
 }
 
 #[tauri::command]
+fn apply_errata(
+    state: State<'_, AppState>,
+    req: ApplyErrataRequest,
+) -> Result<RunOverview, String> {
+    state
+        .engine
+        .apply_errata(req)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn preview_entry_bibtex(
+    state: State<'_, AppState>,
+    entry_id: String,
+    draft_override: Option<EntryErrataState>,
+) -> Result<Option<String>, String> {
+    state
+        .engine
+        .preview_entry_bibtex(&entry_id, draft_override)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_corrected_bib(
+    state: State<'_, AppState>,
+    run_id: String,
+    target_path: String,
+) -> Result<String, String> {
+    let dest = PathBuf::from(&target_path);
+    state
+        .engine
+        .export_corrected_bib(&ExportBibRequest {
+            run_id,
+            target_path: dest,
+        })
+        .map(|_| target_path)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn export_report(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -629,6 +670,9 @@ pub fn run() {
             watch_run,
             control_run,
             record_decision,
+            apply_errata,
+            preview_entry_bibtex,
+            export_corrected_bib,
             export_report,
             refresh_index,
             clear_cache,

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.5.0-111318?style=flat-square" alt="Version 0.5.0" />
+  <img src="https://img.shields.io/badge/version-0.6.4-111318?style=flat-square" alt="Version 0.6.4" />
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20CLI-E11D48?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust%20%2B%20React%20%2B%20SQLite-0047AB?style=flat-square" alt="Stack" />
   <img src="https://img.shields.io/badge/license-MIT-047857?style=flat-square" alt="MIT License" />
@@ -31,7 +31,7 @@
 
 **BibTrace（引溯）** 是一款面向 LaTeX 写作者的桌面端与命令行参考文献核验工具（基于 **Tauri 2 + Rust + React + TypeScript + SQLite** 构建，提供 **macOS `.dmg`**、**Windows x64 `.exe`** 与 **CLI**，界面及导出报告完整支持 **中 / EN 双语同步切换**）。
 
-工具以**只读方式**解析你的 `.bib` 文件（绝不直接修改或覆写原文件），通过 **10 个学术元数据来源 + 可选第 2 轮大模型复核与联网检索 + 第 3 轮人工确认** 的分级流程，逐条核对文献是否真实存在、所填字段是否准确、预印本是否已有正式发表版本、文件内是否存在重复引用，并导出附带可点击官方链接的精简汇总报告。
+工具以**只读方式**解析你的 `.bib` 文件（绝不直接修改或覆写原文件），通过 **10 个学术元数据来源 + 可选第 2 轮大模型复核与联网检索 + 第 3 轮交互式人工勘误工作台** 的分级流程，逐条核对文献是否真实存在、所填字段是否准确、预印本是否已有正式发表版本、文件内是否存在重复引用，并一键导出**净化后的新 `.bib` 文件**与**附带人工勘误记录、`.tex` 引用键同步清单及可点击官方链接的汇总报告**。
 
 ### 界面与操作流程导览
 
@@ -50,8 +50,13 @@
 
 ![核验工作台总览](assets/screenshots/03-workspace-overview.png)
 
-#### 4. 条目详情抽屉：逐字段对照、「定位证据 ↓」与人工确认
-点击任意条目展开右侧抽屉，默认仅展示存在差异的字段（如年份不符、标题与所填 DOI 指向不同论文的标识符错配）。点击 `定位证据 ↓` 自动平滑滚动至底部对应的官方原始数据库记录并高亮标记，支持在底部一键「采信推荐字段修正」或「保留原记录」（每次确认自动冻结新修订快照 `rN`）。
+#### 4. 阶段三交互式人工勘误工作台：逐字段勾选、重复合并、原文直编与定位证据
+点击任意待处理条目进入阶段三勘误抽屉（带行内字符级差异高亮）：
+- **关键字段错误/缺失**：仅列出来自官方出版源的实证字段，支持逐项勾选写入新 `.bib` 或保留原条目；
+- **可升级正式版**：一键将 arXiv 等预印本升级为同行评审正式版（保留原 `BibKey`），并自动排除 Zenodo / Figshare / OSF / 机构自存档库伪装正式版；
+- **重复引用合并**：并排对比同文件内的重复条目，自由点选保留项并自动剔除冗余项（报告自动区分同名 `BibKey` 与需在 `.tex` 同步替换 `\cite` 的异名 `BibKey`）；
+- **暂未检出出处 / 语法损坏块**：展示完整原始 BibTeX，由人工决定保留或确认从导出 `.bib` 中删去；
+- **直接编辑替换 LaTeX 原文**：任意条目均支持手动编辑 BibTeX 原文并填写勘误备注，点击 `定位证据 ↓` 可平滑滚动高亮底部官方数据库记录。
 
 ![详情抽屉与定位证据](assets/screenshots/04-drawer-locate-evidence.png)
 
@@ -60,8 +65,8 @@
 
 ![英文界面工作台](assets/screenshots/05-english-mode-workspace.png)
 
-#### 6. 语言自动同步的三段式汇总与可点击链接 PDF 报告
-导出报告（`PDF` / `HTML` / `JSON`）的语言严格跟随当前界面所选语言（处于 `EN` 时导出 **100% 纯英文** PDF）。PDF 采用紧凑的三段式排版：**`01 核验汇总总览` → `02 需关注与异常文献（附可点击链接 + 具体问题字段说明）` → `03 核验通过文献清册（仅保留标题 + 最优可点击权威链接）`**。
+#### 6. 双文档导出：净化后的 `.bib` + 含 `.tex` 引用同步清单的三段式 PDF 报告
+完成阶段三人工勘误后，支持一键导出**修改后的新 `.bib` 文件**与**语言自动同步的统计报告**（`PDF` / `HTML` / `JSON`，处于 `EN` 时导出 **100% 纯英文** PDF）。PDF 采用紧凑的三段式排版：**`01 核验汇总总览（含阶段三勘误统计 + LaTeX .tex 正文 \cite 引用键同步修改清单）` → `02 需关注与异常文献（记录每条人工勘误选择与官方链接）` → `03 核验通过文献清册（标题 + 最优可点击权威链接）`**。
 
 ![中英文三段式PDF导出对比](assets/screenshots/06-bilingual-pdf-reports.png)
 
@@ -86,19 +91,20 @@
    - 书中章节优先按「章标题 + 母书书名」联合检索章节级记录核对页码；无独立章节 DOI 时回退核验母书记录，严格区分 `booktitle` 与 `publisher`。
 5. **三轮分级核验与防幻觉约束**
    - **第 1 轮（本地规则，100% 条目）**：完成多库检索、版本锁定与逐字段核对，直接通过项不调用大模型。
-   - **第 2 轮（大模型终审与联网检索，覆盖第 1 轮未通过条目）**：① 有候选时传入原始 BibTeX 与前 6 条真实检索候选做跨语种/缩写消歧，仅允许从真实候选中选定版本；② 常规库 0 命中时启用原生联网搜索（如 DeepSeek `deepseek_web_search`）并改写检索词二次查库，**强制要求返回格式合法且可访问的权威学术/馆藏 `https://` 链接才予以采信**，无有效外部链接一律维持「未检索到」。
-   - **第 3 轮（人工确认）**：用户手动采信修正、替换正式版或保留原记录，生成不可变修订快照 `rN`。
+   - **第 2 轮（大模型终审与联网检索，覆盖第 1 轮未通过条目）**：① 有候选时传入原始 BibTeX 与前 6 条真实检索候选做跨语种/缩写消歧（自动拦截书评/勘误/导言副标题劫持主文献）；② 常规库 0 命中时启用原生联网搜索（如 DeepSeek `deepseek_web_search`）并联合 `school` / `institution` 改写检索词，覆盖高校硕博学位论文库（DiVA、LUP、Qucosa、ETH、RWTH 等）与早期文献，**强制要求通过权威学术域名校验与页面内容验证才予以采信**，绝不编造元数据。
+   - **第 3 轮（交互式人工勘误与双文档导出）**：按具体问题类别（字段修正、正式版升级、重复合并、候选消歧、去留裁决、手动编辑 BibTeX 原文）生成完整审计日志，导出净化 `.bib` 及含 `.tex` `\cite` 同步清单的修订报告 `rN`。
 
-### 6 类评估结论说明
+### 7 类评估结论说明
 
-| 结论标签 | 判定含义 | 处理建议 |
+| 结论标签 | 判定含义 | 阶段三支持操作 |
 | :--- | :--- | :--- |
 | **`通过 (PASS)`** | 文献真实存在，所引即目标正式版（或尚无正式版的有效预印本），已填字段准确且所选必填项完整 | 无需修改；导出 PDF 第 `03` 节保留标题与可点击链接 |
-| **`关键字段错误/缺失 (FIELD_ISSUE)`** | 文献已定位，但存在已填字段与证据不符（年份/作者/容器/页码/错配 DOI）或所选必填项缺失 | 在详情抽屉查看标红字段对照并修正原 `.bib` |
-| **`可升级正式版` / `重复引用`** | 条目自身字段无误，但所引预印本已有正式发表版，或同文件内多个 `BibKey` 指向同一文献 | 按投稿规范决定是否替换为正式版或合并重复 `BibKey` |
-| **`待人工消歧 (AMBIGUOUS)`** | 未开启第 2 轮 LLM（或多个候选高度相近）无法由规则唯一锁定 | 在抽屉候选列表中手动点选，或开启第 2 轮 LLM 重跑 |
-| **`未检索到/疑似不存在 (NOT_FOUND)`** | 全部已启用学术库与第 2 轮联网检索均无匹配出版记录 | 重点排查拼写严重错误或生成式工具虚构引文 |
-| **`解析或网络异常 (SYSTEM_ERROR)`** | `.bib` 条目语法损坏，或因断网/接口超时未能完成查询 | 与「文献不存在」严格区分；修好语法或恢复网络后重试 |
+| **`关键字段错误/缺失 (FIELD_ISSUE)`** | 文献已定位，但存在已填字段与证据不符（年份/作者/容器/页码/错配 DOI）或所选必填项缺失 | 逐字段勾选接受官方核实修改、保留原条目或手动编辑 BibTeX |
+| **`可升级正式版 (FORMAL_UPGRADE)`** | 所引预印本字段无误，但已检出经同行评审的期刊/会议正式发表版（排除 Zenodo 等开放仓储） | 一键升级为正式发表版（保留原 `BibKey`）或保留预印本引用 |
+| **`重复引用 (DUPLICATE)`** | 同文件内多个条目指向同一文献（自动豁免同作者跨年代发表于不同期刊的同名独立论文） | 并排对比点选保留项并剔除冗余项，报告自动生成 `.tex` `\cite` 替换清单 |
+| **`待人工消歧 (AMBIGUOUS)`** | 多个候选高度相近且无法唯一自动锁定 | 查看各候选具体出版证据并点选采信版本 |
+| **`暂未检出出处 (NOT_FOUND)`** | 当前开放学术库与第 2 轮联网搜索暂未检出记录（常见于早期纸质文献、未上网技术报告或拼写错误） | 核对原文后选择保留原条目或从导出 `.bib` 中删去 |
+| **`解析或网络异常 (SYSTEM_ERROR)`** | `.bib` 条目语法损坏（如缺失 `@` 头残片），或因断网/接口超时未能完成查询 | 一键确认删去语法损坏残片，或修复语法/恢复网络后重试 |
 
 ### 快速开始（源码构建与 CLI 调用）
 
@@ -145,7 +151,7 @@ npm run tauri -- build --bundles nsis   # Windows x64 (-setup.exe)
 
 **BibTrace (引溯)** is a read-only, evidence-backed LaTeX `.bib` bibliography verification, edition provenance, and report export tool available on **macOS (`.dmg`)**, **Windows 10/11 x64 (`.exe`)**, and **CLI**. Built with **Tauri 2, Rust, React, TypeScript, and SQLite**, it features a clean **Swiss International Typographic Style** interface with instant **Chinese / English (`中 / EN`)** switching across both the UI and exported reports.
 
-BibTrace never modifies or overwrites your original `.bib` file. Combining **10 scholarly metadata sources**, an **opt-in Round-2 LLM arbiter with live web-search fallback**, and **Round-3 human revision snapshots**, it verifies whether each cited work exists, checks field-by-field accuracy against the cited edition, detects formal publications for preprints, identifies duplicate citations, and exports concise reports with clickable provenance URLs.
+BibTrace never modifies or overwrites your original `.bib` file. Combining **10 scholarly metadata sources**, an **opt-in Round-2 LLM arbiter with live web-search fallback**, and a **Stage-3 Interactive Human Errata Workbench**, it verifies whether each cited work exists, checks field-by-field accuracy against the cited edition, detects formal peer-reviewed publications for preprints, identifies duplicate citations, and exports both a **cleaned `.bib` file** and **audit reports with `.tex` `\cite` sync checklists and clickable provenance URLs**.
 
 ### Visual Walkthrough
 
@@ -164,8 +170,13 @@ A non-blocking sliding-window scheduler (`JoinSet`) verifies entries in parallel
 
 ![Workspace Overview](assets/screenshots/03-workspace-overview.png)
 
-#### 4. Entry Detail Drawer, Smooth "Locate Evidence ↓", & Human Revisions
-Click any row to open the detail drawer showing field discrepancies (such as year errors or `IDENTIFIER_MISMATCH` when a pasted DOI points to a different paper than the title). Clicking **`Locate Evidence ↓`** smoothly scrolls to and highlights the exact provenance record URL at the bottom of the drawer. Applying a human decision (`Accept Recommended Fixes` or `Keep Original`) freezes an immutable new revision snapshot (`r1 → r2`).
+#### 4. Stage-3 Interactive Errata Workbench, Inline Diffs & "Locate Evidence ↓"
+Click any flagged entry to open the Stage-3 errata workbench with character-level inline diff highlighting:
+- **Field Error / Missing**: Check or uncheck individual official verified field fixes to write into the exported `.bib`, or keep the original entry untouched;
+- **Formal Upgrade**: Upgrade preprints to verified peer-reviewed journal/conference editions while keeping the original `BibKey` (automatically filtering out non-peer-reviewed repositories such as Zenodo, Figshare, OSF, and institutional self-archives);
+- **Duplicate Merge**: Compare duplicate entries side-by-side, pick the canonical entry to retain, and remove redundant blocks (automatically tracking different-key merges that need `\cite{old} → \cite{new}` updates in `.tex`);
+- **Unindexed / Corrupt Blocks**: Inspect raw BibTeX and choose whether to retain or delete from the exported `.bib`;
+- **Direct LaTeX / BibTeX Override**: Manually edit raw BibTeX on any entry with optional audit notes, and click **`Locate Evidence ↓`** to smoothly scroll to the exact provenance record.
 
 ![Entry Drawer & Locate Evidence](assets/screenshots/04-drawer-locate-evidence.png)
 
@@ -174,8 +185,8 @@ Switch between `中` and `EN` in the top-right bar at any time to flip all label
 
 ![English Mode Workspace](assets/screenshots/05-english-mode-workspace.png)
 
-#### 6. Language-Matched 3-Section Summary & Clickable-Links PDF Reports
-Exported `PDF` and `HTML` reports automatically match the active UI language (exporting **100% pure English** when `EN` is selected). The vector PDF uses a clean 3-section layout: **`01 / EXECUTIVE SUMMARY` → `02 / ACTIONABLE ISSUES & UPGRADES` (clickable links + specific field discrepancies only) → `03 / VERIFIED REFERENCES & LINKS` (clean title + clickable authoritative URL)**.
+#### 6. Dual-Artifact Export: Cleaned `.bib` + 3-Section Audit PDF with `.tex` Citation Sync Checklist
+After Stage-3 review, export both your **cleaned `.bib` file** and **language-matched audit reports** (`PDF` / `HTML` / `JSON`, exporting **100% pure English** when `EN` is active). The vector PDF uses a structured 3-section layout: **`01 / EXECUTIVE SUMMARY` (including Stage-3 errata counts + a LaTeX `.tex` `\cite` key update checklist) → `02 / ACTIONABLE ISSUES & UPGRADES` (recording every human errata decision + official links) → `03 / VERIFIED REFERENCES & LINKS` (clean title + clickable authoritative URL)**.
 
 ![Bilingual 3-Section PDF Reports](assets/screenshots/06-bilingual-pdf-reports.png)
 
@@ -200,19 +211,20 @@ Exported `PDF` and `HTML` reports automatically match the active UI language (ex
    - Verifies book chapters via joint `Chapter Title + Parent Booktitle` queries, falling back to parent monograph verification when chapters lack individual DOIs.
 5. **3-Round Progressive Adjudication & Anti-Hallucination Guardrails**
    - **Round 1 (Deterministic Rules — 100% entries)**: Resolves versions and verifies fields with zero LLM calls on passing entries.
-   - **Round 2 (LLM Final Arbiter & Live Web Search — all non-passing entries when enabled)**: Reviews top database candidates in full BibTeX context, and for 0-candidate entries invokes native server-side web search (e.g., DeepSeek `deepseek_web_search`) plus LLM query-rewrite database re-retrieval—**strictly requiring a valid, accessible scholarly/library `https://` URL before accepting any web hit**.
-   - **Round 3 (Human Final Override)**: Records explicit user choices into an auditable decision log and freezes a new report snapshot `rN`.
+   - **Round 2 (LLM Final Arbiter & Live Web Search — all non-passing entries when enabled)**: Reviews top database candidates in full BibTeX context (blocking paratext book reviews/errata/commentaries from hijacking primary works), and for 0-candidate entries invokes native server-side web search (e.g., DeepSeek `deepseek_web_search`) with `school`/`institution` awareness across university thesis repositories (DiVA, LUP, Qucosa, ETH, RWTH, etc.) and 1990s literature—**strictly verifying scholarly host authenticity and live page content before accepting any hit**.
+   - **Round 3 (Interactive Human Errata & Dual Export)**: Records granular errata actions (field fixes, formal upgrades, duplicate merges, candidate disambiguation, deletions, or manual raw BibTeX overrides) into an immutable audit log, exporting both the cleaned `.bib` and snapshot `rN`.
 
-### Six Converged Evaluation Outcomes
+### Seven Fine-Grained Evaluation Outcomes
 
-| Outcome Badge | Meaning | Recommended Action |
+| Outcome Badge | Meaning | Stage-3 Errata Actions |
 | :--- | :--- | :--- |
 | **`PASS`** | Work verified; cited edition is current/formal (or active preprint without formal edition); all checked fields accurate and required fields complete | None required; listed with clickable link in PDF Section `03` |
-| **`FIELD ISSUE`** | Work located, but one or more supplied fields contradict verified metadata (year, author, venue, pages, wrong DOI) or a selected required field is missing | Open drawer to inspect highlighted field diffs and update `.bib` |
-| **`FORMAL UPGRADE` / `DUPLICATE`** | Entry metadata is accurate, but a formal peer-reviewed edition exists for the cited preprint, or multiple `BibKey`s in the file cite the same work | Upgrade preprint to formal edition if appropriate, or merge duplicate `BibKey`s |
-| **`AMBIGUOUS`** | Multiple closely matching candidates could not be uniquely locked without Round-2 LLM or human selection | Pick the intended candidate in the drawer or enable Round-2 LLM |
-| **`NOT FOUND`** | Zero matching publication records across all enabled scholarly databases and Round-2 live web search | Inspect carefully for severe typos or AI-hallucinated fake citations |
-| **`PARSE / NET ERROR`** | Malformed BibTeX syntax or network/timeout failure prevented external verification | Distinct from fake citations; fix syntax or retry failed entries once online |
+| **`FIELD ISSUE`** | Work located, but one or more supplied fields contradict verified metadata (year, author, venue, pages, wrong DOI) or a selected required field is missing | Selectively accept verified field fixes, keep original, or manually edit BibTeX |
+| **`FORMAL UPGRADE`** | Preprint metadata is accurate, and a peer-reviewed journal/conference edition is confirmed (excluding Zenodo/Figshare/OA repositories) | Upgrade to formal edition (preserving `BibKey`) or retain preprint |
+| **`DUPLICATE`** | Multiple entries cite the same work (automatically exempting distinct same-title formal papers published years apart in different journals) | Merge and remove redundant entries with automatic `.tex` `\cite` sync checklist |
+| **`AMBIGUOUS`** | Multiple closely matching candidates require human disambiguation | Inspect candidate evidence and lock the intended edition |
+| **`UNFOUND / NOT INDEXED`** | Not currently indexed in open databases or Round-2 web search (common for early print works, theses, or typos) | Review original BibTeX and choose to retain or remove from exported `.bib` |
+| **`PARSE / NET ERROR`** | Malformed BibTeX syntax (e.g., headless blocks) or network/timeout failure prevented verification | Confirm deletion of corrupted fragments, or retry once online |
 
 ### Repository Structure
 

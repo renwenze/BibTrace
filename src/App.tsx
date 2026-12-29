@@ -327,6 +327,27 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleExportCorrectedBib = async () => {
+    const targetRun = nav === "workspace" ? activeRun : importedRun;
+    if (!targetRun) return;
+    setExportMenuOpen(false);
+    try {
+      const savedPath = await api.exportCorrectedBibWithDialog({
+        runId: targetRun.run_id,
+        fileName: targetRun.file_name,
+      });
+      if (savedPath) {
+        setToast(
+          zh
+            ? `已导出勘误后 .bib 文件: ${savedPath}`
+            : `Exported corrected .bib file: ${savedPath}`
+        );
+      }
+    } catch (e: unknown) {
+      setToast(String(e));
+    }
+  };
+
   const handleCloneRunForNewSources = async () => {
     if (!activeRun) return;
     const cloned = await api.cloneRunForSources(activeRun.run_id);
@@ -352,8 +373,11 @@ export const App: React.FC = () => {
           >
             <BibTraceMark className="w-8 h-6 text-swiss-ink" />
             <div>
-              <div className="font-extrabold text-base tracking-tight leading-none">
-                BibTrace
+              <div className="font-extrabold text-base tracking-tight leading-none flex items-center gap-1.5">
+                <span>BibTrace</span>
+                <span className="text-[10px] font-mono font-bold px-1 py-0.5 border border-swiss-ink text-swiss-ink leading-none">
+                  v0.6.4
+                </span>
               </div>
               <div className="text-[10px] font-mono text-swiss-muted mt-0.5">
                 {t.brandSubtitle}
@@ -417,57 +441,67 @@ export const App: React.FC = () => {
           </nav>
         </div>
 
-        {/* Right Controls: Export PDF + HTML/JSON Dropdown + Bilingual Switch (中 / EN) */}
-        <div className="flex items-center gap-3 font-mono text-xs">
+        {/* Right Controls: Export Corrected .bib + Export Statistical Report PDF + Bilingual Switch (中 / EN) */}
+        <div className="flex items-center gap-2.5 font-mono text-xs">
           {exportableRun && (
-            <div className="relative inline-flex">
+            <>
               <button
-                onClick={() => handleExport("PDF", false)}
-                className="px-3.5 py-1.5 bg-swiss-vermilion text-white font-bold hover:bg-swiss-ink transition inline-flex items-center gap-1.5"
+                onClick={handleExportCorrectedBib}
+                className="px-3.5 py-1.5 bg-swiss-klein text-white font-bold hover:bg-swiss-ink transition inline-flex items-center gap-1.5"
               >
                 <FileDown className="w-3.5 h-3.5" />
-                {t.exportPdf} (r{exportableRun.revision})
-              </button>
-              <button
-                onClick={() => setExportMenuOpen(!exportMenuOpen)}
-                className="px-2 py-1.5 bg-swiss-ink text-white border-l border-white/30 hover:bg-swiss-vermilion"
-                aria-label="More export formats"
-              >
-                <ChevronDown className="w-3.5 h-3.5" />
+                {t.exportBib}
               </button>
 
-              {exportMenuOpen && (
-                <div className="absolute right-0 top-9 w-60 bg-white border-2 border-swiss-ink shadow-lg z-50 divide-y divide-swiss-border text-xs">
-                  <button
-                    onClick={() => handleExport("PDF", false)}
-                    className="w-full px-3 py-2 text-left hover:bg-swiss-paper font-bold"
-                  >
-                    PDF · {t.exportScopeAll} ({exportableRun.counts.total})
-                  </button>
-                  {filteredExportIds && (
+              <div className="relative inline-flex">
+                <button
+                  onClick={() => handleExport("PDF", false)}
+                  className="px-3.5 py-1.5 bg-swiss-vermilion text-white font-bold hover:bg-swiss-ink transition inline-flex items-center gap-1.5"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  {t.exportPdf}
+                </button>
+                <button
+                  onClick={() => setExportMenuOpen(!exportMenuOpen)}
+                  className="px-2 py-1.5 bg-swiss-ink text-white border-l border-white/30 hover:bg-swiss-vermilion"
+                  aria-label="More export formats"
+                >
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+
+                {exportMenuOpen && (
+                  <div className="absolute right-0 top-9 w-64 bg-white border-2 border-swiss-ink shadow-lg z-50 divide-y divide-swiss-border text-xs">
                     <button
-                      onClick={() => handleExport("PDF", true)}
-                      className="w-full px-3 py-2 text-left hover:bg-swiss-paper text-swiss-vermilion font-bold"
+                      onClick={handleExportCorrectedBib}
+                      className="w-full px-3 py-2 text-left hover:bg-swiss-paper font-bold text-swiss-klein"
                     >
-                      PDF · {t.exportScopeFiltered} ({filteredExportIds.length}/
-                      {exportableRun.counts.total})
+                      .BIB · {zh ? "导出人工勘误后 .bib 文件" : "Export Corrected .bib File"}
                     </button>
-                  )}
-                  <button
-                    onClick={() => handleExport("HTML", false)}
-                    className="w-full px-3 py-2 text-left hover:bg-swiss-paper"
-                  >
-                    HTML · {zh ? "独立离线交互报告" : "Standalone Offline HTML"}
-                  </button>
-                  <button
-                    onClick={() => handleExport("JSON", false)}
-                    className="w-full px-3 py-2 text-left hover:bg-swiss-paper"
-                  >
-                    JSON · {zh ? "结构化证据快照" : "Structured Snapshot JSON"}
-                  </button>
-                </div>
-              )}
-            </div>
+                    <button
+                      onClick={() => handleExport("PDF", false)}
+                      className="w-full px-3 py-2 text-left hover:bg-swiss-paper font-bold"
+                    >
+                      PDF · {zh ? "核验与勘误过程统计报告" : "Verification & Errata Summary PDF"} ({exportableRun.counts.total})
+                    </button>
+                    {filteredExportIds && (
+                      <button
+                        onClick={() => handleExport("PDF", true)}
+                        className="w-full px-3 py-2 text-left hover:bg-swiss-paper text-swiss-vermilion font-bold"
+                      >
+                        PDF · {t.exportScopeFiltered} ({filteredExportIds.length}/
+                        {exportableRun.counts.total})
+                      </button>
+                    )}
+                    <button
+                      onClick={() => handleExport("HTML", false)}
+                      className="w-full px-3 py-2 text-left hover:bg-swiss-paper"
+                    >
+                      HTML · {zh ? "独立离线统计报告" : "Standalone HTML Report"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
           )}
 
           {/* Bilingual Toggle */}

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "BibTrace",
-  "version": "0.5.0",
+  "version": "0.6.4",
   "identifier": "org.bibtrace.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",

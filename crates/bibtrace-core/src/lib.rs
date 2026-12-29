@@ -1,6 +1,7 @@
 pub mod credentials;
 pub mod decide;
 pub mod engine;
+pub mod errata;
 pub mod events;
 pub mod ingest;
 pub mod llm;
@@ -14,6 +15,7 @@ pub mod storage;
 pub mod verify;
 
 pub use engine::{
-    BibTraceEngine, ExportReportRequest, RecordDecisionRequest, StartRunRequest,
+    ApplyErrataRequest, BibTraceEngine, ExportBibRequest, ExportReportRequest,
+    RecordDecisionRequest, StartRunRequest,
 };
 pub use models::*;

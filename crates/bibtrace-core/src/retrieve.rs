@@ -162,7 +162,26 @@ pub async fn retrieve_for_entry(
                         let dc_out =
                             call_lookup_id(backend, "datacite", entry_id, doi, None, use_cache)
                                 .await;
+                        let dc_missed = dc_out.status == ProviderAttemptStatus::NoMatch;
                         col.record("R1_ID", 1, dc_out, false);
+                        if dc_missed {
+                            let qk_do = format!("doi_org:id:{}", doi);
+                            if seen_queries.insert(qk_do) {
+                                let do_out = call_lookup_id(
+                                    backend, "doi_org", entry_id, doi, None, use_cache,
+                                )
+                                .await;
+                                col.record("R1_ID", 1, do_out, false);
+                            }
+                        }
+                    }
+                } else if missed {
+                    let qk_do = format!("doi_org:id:{}", doi);
+                    if seen_queries.insert(qk_do) {
+                        let do_out =
+                            call_lookup_id(backend, "doi_org", entry_id, doi, None, use_cache)
+                                .await;
+                        col.record("R1_ID", 1, do_out, false);
                     }
                 }
             }
@@ -735,6 +754,66 @@ pub async fn retrieve_for_entry(
             let still_ambiguous_or_empty =
                 !has_strong_valid_title_hit(&col.candidates, title_q, norm)
                     || has_id_vs_title_disagreement(&col.candidates);
+            if still_ambiguous_or_empty && is_enabled("crossref") && !is_book_like {
+                // Full Bibliographic Joint Citation Search (`title + first_author + venue + year`)
+                // rescues articles whose short/common title was pushed out of pure-title top-10!
+                let mut bib_parts = vec![title_q.as_str()];
+                if !first_author.is_empty() {
+                    bib_parts.push(first_author.as_str());
+                }
+                if let Some(vn) = norm
+                    .normalized_fields
+                    .get("journal")
+                    .or_else(|| norm.normalized_fields.get("booktitle"))
+                    .map(|s| s.as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    bib_parts.push(vn);
+                }
+                if let Some(yr) = norm
+                    .normalized_fields
+                    .get("year")
+                    .map(|s| s.as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    bib_parts.push(yr);
+                }
+                if bib_parts.len() >= 3 {
+                    let full_bib_q = bib_parts.join(" ");
+                    let qk = format!("crossref:bibjoint:{}", canonical_title_for_match(&full_bib_q));
+                    if seen_queries.insert(qk) {
+                        let out = call_search_title(
+                            backend,
+                            "crossref",
+                            entry_id,
+                            &full_bib_q,
+                            "TITLE_PATH",
+                            use_cache,
+                        )
+                        .await;
+                        col.record("R3_EXPAND", 2, out, false);
+                    }
+                }
+            }
+            let still_no_hit_for_arxiv = !has_strong_valid_title_hit(&col.candidates, title_q, norm);
+            if still_no_hit_for_arxiv && !is_book_like && is_enabled("arxiv") {
+                let qk = format!("arxiv:expand:{}", canonical_title_for_match(title_q));
+                if seen_queries.insert(qk) {
+                    let out = call_search_title(
+                        backend,
+                        "arxiv",
+                        entry_id,
+                        title_q,
+                        "TITLE_PATH",
+                        use_cache,
+                    )
+                    .await;
+                    col.record("R3_EXPAND", 2, out, false);
+                }
+            }
+            let still_ambiguous_or_empty =
+                !has_strong_valid_title_hit(&col.candidates, title_q, norm)
+                    || has_id_vs_title_disagreement(&col.candidates);
             if still_ambiguous_or_empty && is_enabled("semantic_scholar") {
                 let qk = format!(
                     "semantic_scholar:expand:{}",
@@ -1177,6 +1256,7 @@ async fn call_lookup_id(
         RetrievalBackend::Live { online, acl } => match provider {
             "acl_local" => acl.lookup_id(entry_id, id),
             "crossref" => online.crossref_lookup_doi(entry_id, id, use_cache).await,
+            "doi_org" => online.doi_org_lookup_csl(entry_id, id, use_cache).await,
             "datacite" => online.datacite_lookup_doi(entry_id, id, use_cache).await,
             "arxiv" => online.arxiv_lookup_id(entry_id, id, arxiv_ver, use_cache).await,
             "openalex" => online.openalex_search(entry_id, id, true, "ID_PATH", use_cache).await,

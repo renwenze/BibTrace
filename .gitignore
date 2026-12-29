@@ -31,6 +31,7 @@ Thumbs.db
 !.vscode/extensions.json
 
 # Local root-level packaged deliverables & demo media
+/release-artifacts/
 /*.dmg
 /*.exe
 /BibTrace_v*.pdf

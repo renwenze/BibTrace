@@ -176,6 +176,80 @@ pub fn strip_publisher_inline_tags(input: &str) -> String {
     collapse_ws(&decode_html_entities(&replaced))
 }
 
+/// Canonicalizes official journal / venue names returned by bibliographic indexes (PubMed/MEDLINE,
+/// Europe PMC, ISSN registries, OpenAlex, Crossref) by stripping non-title geographic/city/edition
+/// catalog suffixes (e.g. `Science (New York, N.Y.)` -> `Science`, `The Lancet (London, England)` -> `The Lancet`,
+/// `Proceedings of the National Academy of Sciences of the United States of America` ->
+/// `Proceedings of the National Academy of Sciences`).
+pub fn sanitize_canonical_venue_name(input: &str) -> String {
+    static MEDLINE_PAREN_QUALIFIER_RE: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(
+            r"(?i)\s*\((?:[a-z][a-z.\-\s]+,\s*[a-z][a-z.\-\s]+|london|new york|chicago|boston|baltimore|philadelphia|washington|cambridge|oxford|amsterdam|basel|berlin|heidelberg|stuttgart|paris|tokyo|beijing|shanghai|clinical research ed\.?|british edition|international edition|online|print|electronic|\d{4}(?:\s*[-–]\s*\d{0,4})?)\)\s*$",
+        )
+        .unwrap()
+    });
+    static OFFICIAL_SUBTITLE_NOISE_RE: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"(?i)\s*:\s*(?:an?\s+)?official\s+(?:journal|publication)\s+of\s+.+$").unwrap()
+    });
+    static PNAS_USA_SUFFIX_RE: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(
+            r"(?i)^proceedings\s+of\s+the\s+national\s+academy\s+of\s+sciences\s+of\s+the\s+united\s+states\s+of\s+america\.?$",
+        )
+        .unwrap()
+    });
+    static JAMA_SUBTITLE_RE: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"(?i)^jama\s*:\s*the\s+journal\s+of\s+the\s+american\s+medical\s+association\.?$")
+            .unwrap()
+    });
+
+    let mut clean = strip_publisher_inline_tags(input);
+    loop {
+        let next = MEDLINE_PAREN_QUALIFIER_RE.replace(&clean, "").trim().to_string();
+        if next == clean {
+            break;
+        }
+        clean = next;
+    }
+    clean = OFFICIAL_SUBTITLE_NOISE_RE
+        .replace(&clean, "")
+        .trim()
+        .trim_end_matches('.')
+        .trim()
+        .to_string();
+
+    if PNAS_USA_SUFFIX_RE.is_match(&clean) {
+        return "Proceedings of the National Academy of Sciences".to_string();
+    }
+    if JAMA_SUBTITLE_RE.is_match(&clean) {
+        return "JAMA".to_string();
+    }
+    collapse_ws(&clean)
+}
+
+/// Sanitizes a free-text scholarly query string before passing to OpenAlex, Europe PMC, Crossref, DBLP,
+/// or arXiv search endpoints so reserved punctuation (`:`, `/`, `--`, parentheses, LaTeX math symbols)
+/// and uppercase boolean keywords (`AND`, `OR`, `NOT`) never trigger 0-hit query parser failures.
+pub fn sanitize_scholarly_search_query(raw: &str) -> String {
+    let stripped = strip_latex(&strip_publisher_inline_tags(raw));
+    let mut buf = String::with_capacity(stripped.len());
+    for ch in stripped.chars() {
+        if ch.is_alphanumeric() || ch == '\'' || ch == '’' {
+            buf.push(ch);
+        } else {
+            buf.push(' ');
+        }
+    }
+    buf.split_whitespace()
+        .map(|tok| match tok {
+            "AND" => "and",
+            "OR" => "or",
+            "NOT" => "not",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn apply_latex_accent(cmd: &str, base: char) -> Option<char> {
     let b = match base {
         'ı' => 'i',
@@ -640,8 +714,17 @@ pub fn strip_book_series_descriptors(s: &str) -> String {
     static TRAILING_VOL_ED_RE: Lazy<Regex> = Lazy::new(|| {
         Regex::new(r"(?i)(?:[,.;:\s]+(?:volume|vol\.?|tome|band|bd\.?|part|pt\.?)\s+\d+|[,.;:\s]+\d+(?:st|nd|rd|th)\s+ed(?:ition|\.)?)\s*$").unwrap()
     });
+    static TRAILING_BRACKET_TRANS_RE: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"\s*\[[^\]]{8,}\]\s*$").unwrap()
+    });
 
     let mut cur = collapse_ws(&strip_latex(s));
+    if cur.find('[').unwrap_or(0) >= 12 {
+        let stripped_b = TRAILING_BRACKET_TRANS_RE.replace(&cur, "").trim().to_string();
+        if stripped_b.len() >= 10 {
+            cur = stripped_b;
+        }
+    }
     for _ in 0..4 {
         let next1 = SERIES_PAREN_RE.replace(&cur, "").trim().to_string();
         let next2 = TRAILING_VOL_ED_RE.replace(&next1, "").trim().to_string();
@@ -1302,11 +1385,59 @@ pub fn classify_resource(
     }
 }
 
+/// Detects when `cand_title` appends a paratext/commentary/editorial/review/erratum subtitle
+/// that `input_title` did NOT cite (e.g. `"... : Einleitung und Inhaltsübersicht"`, `"... : Book Review"`,
+/// `"... : Commentary"`, `"... : Erratum"`), preventing modern introductions or commentaries from hijacking historical papers!
+pub fn has_unmatched_paratext_subtitle(input_raw: &str, cand_raw: &str) -> bool {
+    let in_clean = collapse_ws(&strip_latex(input_raw));
+    let cand_clean = collapse_ws(&strip_latex(cand_raw));
+    let (_, in_sub) = split_main_and_subtitle(&in_clean);
+    let (_, cand_sub) = split_main_and_subtitle(&cand_clean);
+    let Some(sub) = cand_sub else {
+        return false;
+    };
+    if in_sub.is_some() {
+        return false;
+    }
+    let sl = fold_latin_diacritics(sub).to_ascii_lowercase();
+    let paratext_markers: &[&str] = &[
+        "einleitung",
+        "inhaltsubersicht",
+        "inhaltsverzeichnis",
+        "vorwort",
+        "nachwort",
+        "kommentar",
+        "rezension",
+        "erratum",
+        "corrigendum",
+        "retraction",
+        "addendum",
+        "comment on",
+        "comments on",
+        "reply to",
+        "response to",
+        "book review",
+        "review of",
+        "foreword",
+        "afterword",
+        "preface",
+        "editorial",
+        "table of contents",
+    ];
+    paratext_markers.iter().any(|m| sl.contains(m))
+}
+
 /// Evaluates whether two titles refer to the same work when one database omitted the subtitle after `:`
 /// (e.g. `"Designing for interest and novelty: Motivating design agents"` vs `"Designing for Interest and Novelty"`).
 /// Strictly refuses if BOTH titles have subtitles that disagree (preventing `"BERT: Paper A"` == `"BERT: Paper B"`),
+/// refuses if the candidate adds a paratext/commentary/introduction/erratum subtitle (`has_unmatched_paratext_subtitle`),
 /// and requires the shared main title to be substantive (>= 4 words or >= 24 chars) with identical numbers!
 pub fn titles_match_with_optional_subtitle(a_raw: &str, b_raw: &str) -> bool {
+    if has_unmatched_paratext_subtitle(a_raw, b_raw)
+        || has_unmatched_paratext_subtitle(b_raw, a_raw)
+    {
+        return false;
+    }
     let a_clean = collapse_ws(&strip_latex(a_raw));
     let b_clean = collapse_ws(&strip_latex(b_raw));
     let a_split = split_main_and_subtitle(&a_clean);
@@ -1720,6 +1851,7 @@ pub fn detect_local_duplicates(
                 group_kind: DuplicateGroupKind::DuplicateBibkey,
                 basis: format!("相同 BibKey `{}`（涉及 {} 条输入行）", bkey, idxs.len()),
                 recommended_keep_entry_id: pick_most_complete_entry(run_id, entries, idxs),
+                kept_entry_id: None,
                 members,
                 field_diffs: compute_group_field_diffs(entries, idxs),
                 review_state: ReviewState::Pending,
@@ -1853,6 +1985,10 @@ pub fn detect_local_duplicates(
                     1.0
                 };
 
+                if are_locally_distinct_formal_works(nd_i, nd_j) {
+                    continue;
+                }
+
                 if t_sim >= 0.96 && nums_i == nums_j && auth_sim >= 0.80 {
                     suspected_pairs.push((
                         i,
@@ -1928,6 +2064,7 @@ pub fn detect_local_duplicates(
                     group_kind: DuplicateGroupKind::LocalSuspected,
                     basis,
                     recommended_keep_entry_id: keep,
+                    kept_entry_id: None,
                     members,
                     field_diffs: compute_group_field_diffs(entries, &idxs),
                     review_state: ReviewState::Pending,
@@ -1957,6 +2094,7 @@ pub fn detect_local_duplicates(
             group_kind: DuplicateGroupKind::NearDuplicate,
             basis: reason,
             recommended_keep_entry_id: None,
+            kept_entry_id: None,
             members,
             field_diffs: compute_group_field_diffs(entries, &pair_idxs),
             review_state: ReviewState::Pending,
@@ -1964,6 +2102,54 @@ pub fn detect_local_duplicates(
     }
 
     (groups, dup_key_groups)
+}
+
+fn are_locally_distinct_formal_works(
+    a: &NormalizedEntryData,
+    b: &NormalizedEntryData,
+) -> bool {
+    let both_formal_papers = matches!(
+        a.resource_category,
+        ResourceCategory::JournalPaper | ResourceCategory::ConferencePaper
+    ) && matches!(
+        b.resource_category,
+        ResourceCategory::JournalPaper | ResourceCategory::ConferencePaper
+    );
+    if !both_formal_papers
+        || a.extracted_ids.arxiv_id.is_some()
+        || b.extracted_ids.arxiv_id.is_some()
+    {
+        return false;
+    }
+    let ya = a
+        .normalized_fields
+        .get("year")
+        .and_then(|s| extract_four_digit_year(s))
+        .and_then(|y| y.parse::<i32>().ok());
+    let yb = b
+        .normalized_fields
+        .get("year")
+        .and_then(|s| extract_four_digit_year(s))
+        .and_then(|y| y.parse::<i32>().ok());
+    let (Some(yi), Some(yj)) = (ya, yb) else {
+        return false;
+    };
+    if (yi - yj).abs() < 2 {
+        return false;
+    }
+    let va = a
+        .normalized_fields
+        .get("journal")
+        .or_else(|| a.normalized_fields.get("booktitle"))
+        .map(|s| s.trim())
+        .unwrap_or("");
+    let vb = b
+        .normalized_fields
+        .get("journal")
+        .or_else(|| b.normalized_fields.get("booktitle"))
+        .map(|s| s.trim())
+        .unwrap_or("");
+    !va.is_empty() && !vb.is_empty() && title_similarity(va, vb) < 0.55
 }
 
 fn pick_most_complete_entry(

@@ -11,6 +11,7 @@ use std::time::Duration as StdDuration;
 
 const MIGRATION_001: &str = include_str!("../migrations/001_initial_schema.sql");
 const MIGRATION_002: &str = include_str!("../migrations/002_v21_upgrades.sql");
+const MIGRATION_003: &str = include_str!("../migrations/003_v22_errata.sql");
 
 #[derive(Clone)]
 pub struct Storage {
@@ -90,6 +91,7 @@ impl Storage {
         let migrations: &[(i64, &str, &str)] = &[
             (1, "001_initial_schema", MIGRATION_001),
             (2, "002_v21_upgrades", MIGRATION_002),
+            (3, "003_v22_errata", MIGRATION_003),
         ];
 
         for &(ver, name, sql) in migrations {

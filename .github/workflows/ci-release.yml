@@ -41,10 +41,12 @@ jobs:
         include:
           - platform: windows-x64-nsis
             os: windows-latest
-            bundle_cmd: npm run tauri -- build --bundles nsis
+            bundle_cmd: npm run tauri -- build --ci --bundles nsis
           - platform: macos-universal-dmg
             os: macos-latest
-            bundle_cmd: npm run tauri -- build --bundles dmg
+            bundle_cmd: npm run tauri -- build --ci --bundles app --target universal-apple-darwin
+    env:
+      CI: "true"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -59,6 +61,17 @@ jobs:
         run: npm ci
       - name: Build Tauri Bundle
         run: ${{ matrix.bundle_cmd }}
+      - name: Package macOS Universal DMG (Headless CI Safe)
+        if: matrix.os == 'macos-latest'
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          APP_PATH="target/universal-apple-darwin/release/bundle/macos/BibTrace.app"
+          OUT_DIR="target/release/bundle/dmg"
+          STAGE_DIR="${RUNNER_TEMP}/bibtrace_dmg_stage"
+          rm -rf "$STAGE_DIR" && mkdir -p "$STAGE_DIR" "$OUT_DIR"
+          cp -R "$APP_PATH" "$STAGE_DIR/BibTrace.app"
+          ln -s /Applications "$STAGE_DIR/Applications"
+          hdiutil create -volname "BibTrace ${VERSION}" -srcfolder "$STAGE_DIR" -ov -format UDZO "${OUT_DIR}/BibTrace_${VERSION}_universal.dmg"
       - name: Generate SHA-256 Checksums (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
